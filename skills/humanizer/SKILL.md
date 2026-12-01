@@ -10,7 +10,7 @@ description: >-
 
 # Humanizer
 
-**Auto-apply** whenever you write sentences a person will read. A markdown file is one place. Chat, a commit message, a pull request, a review comment, UI copy, and a code comment are the same job. Do not wait for the user to name this skill.
+Apply this skill whenever you write sentences a person will read. A markdown file is one place. Chat, a commit message, a pull request, a review comment, UI copy, and a code comment are the same job. Do not wait for the user to name this skill.
 
 `problem-decompose` owns the chat shape when a problem is found. This skill owns the sentences inside that shape, and in every other place you write.
 
@@ -35,21 +35,22 @@ Change this section when the style should change. The rest of the skill follows 
 
 Rewrite the sentences around that structure.
 
-## Markdown headings
+## Headings over bold
 
-When you write a markdown file, mark a section title with a heading (`#`, `##`, `###`), not a bold line.
+Try a subsection heading (`#`, `##`, `###`) before you reach for bold text. This holds in a markdown file and in chat.
 
-- Bad: `**Rules:**` alone on its own line, with a list under it.
+- Bad: `**Rules:**` or `**What changed**` alone on its own line, with a list under it.
 - Good: `### Rules`, then the list.
-- Pick the level from where the section sits: one level below its parent heading.
-- Bold is fine for an inline label that starts a sentence (`**Rule:** Keep it short.`) and for field labels the template requires (`**What:**`, `**Your call:**`).
-- In chat, a short bold label is still fine. This rule is for files.
+- Pick the level from where the section sits: one level below its parent heading. In chat with no parent heading, use `###`.
+- When several bold lead-ins would start the bullets of one list, split them into small subsections instead.
+- Keep bold only for field labels the template requires (`**A:**`, `**What:**`, `**Your call:**`).
+- Skip the heading for a reply of one or two lines. Plain text is enough there.
 
 ## How to write
 
 1. Fill the owning skill's template.
-2. Rewrite the sentences to match **Voice**.
-3. Make every section title a heading (see **Markdown headings**).
+2. Rewrite the sentences to match [Voice](#voice).
+3. Make every section title a heading, not bold text (see [Headings over bold](#headings-over-bold)).
 4. Check every name, number, date, and claim. It must still come from the source. Cut a sentence that only adds mood.
 5. Write the final text in the place it belongs. Keep the chat free of a draft and a critique.
 
