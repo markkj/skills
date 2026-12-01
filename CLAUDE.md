@@ -91,3 +91,29 @@ Treat context as a budget.
 Read only what the current question needs. Start from the artifact in front of you. Widen to callers, callees, and nearby tests when that artifact is not enough. Search the whole repo only when you are blocked.
 
 Do not reread resolved discussions, archived plans, or unrelated services.
+
+---
+
+## Always: Side work goes to a subagent
+
+Hand side work to a subagent so its details stay out of the main context. Only the short result comes back.
+
+### Send to a subagent
+
+- Research outside the repo: library docs, a standard, how other tools solve the problem, comparing options.
+- A proof of concept (POC) from the user's idea: a quick script or spike to test whether an approach works. Build it in a scratch folder, not in the repo or the worktree.
+- A wide search across many files when you only need the answer, not the file contents.
+
+### Keep in the main session
+
+- Work that needs what was said in this conversation, unless you can pass it in a few lines.
+- A quick lookup that takes one or two tool calls.
+- Product code. That goes through [`coding-plan`](skills/coding-plan/SKILL.md) in the worktree.
+
+### How to hand it off
+
+- The subagent starts with no context. Give it the goal, the facts it needs, and what to return.
+- Ask for a short answer: the finding, its source, and anything still unsure.
+- Run independent side jobs at the same time.
+- Wait for the result. Never guess what a subagent found.
+- Tell the user in one line what you sent off and why.
