@@ -40,6 +40,10 @@ echo "# mine" > "$CLAUDE_SKILLS_DIR/my-plan/SKILL.md"
 out=$(sh "$ROOT/scripts/install-claude-plugin.sh")
 [ -f "$CLAUDE_SKILLS_DIR/my-plan/SKILL.md" ] || fail "removed a copied skill this pack does not ship"
 echo "$out" | grep -q "kept $CLAUDE_SKILLS_DIR/my-plan" || fail "kept copy not reported: $out"
+[ -e "$CLAUDE_SKILLS_DIR/my-plan/.markkj-skills-installed" ] && fail "marker left on a kept skill"
+out=$(sh "$ROOT/scripts/install-claude-plugin.sh")
+echo "$out" | grep -q "my-plan" && fail "second run still reports the kept skill: $out"
+[ -f "$CLAUDE_SKILLS_DIR/my-plan/SKILL.md" ] || fail "second run removed the kept skill"
 grep -q "plugin marketplace add $ROOT/" "$CLAUDE_LOG" || fail "marketplace not added: $(cat "$CLAUDE_LOG")"
 grep -q "plugin install markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "plugin not installed"
 grep -q "plugin update markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "plugin not updated"
