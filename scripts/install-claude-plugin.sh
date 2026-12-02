@@ -29,14 +29,20 @@ fi
 "$CLAUDE" plugin update "$PLUGIN"
 
 # Copies made by the old link-skills.sh load beside the plugin's own skills
-# (each skill listed twice, and loaded even with the plugin off). Only folders
-# with this pack's marker are ours to remove.
+# (each skill listed twice, and loaded even with the plugin off). A folder is
+# ours only when it has this pack's marker and a name this repo ships: a skill
+# copied from an old copy carries the marker too, and must stay.
 SKILLS_DIR=${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}
 for marker in "$SKILLS_DIR"/*/.markkj-skills-installed; do
   [ -f "$marker" ] || continue
   copy=$(dirname "$marker")
-  rm -rf "$copy"
-  echo "removed old copy $copy"
+  name=$(basename "$copy")
+  if [ -f "$REPO/skills/$name/SKILL.md" ]; then
+    rm -rf "$copy"
+    echo "removed old copy $copy"
+  else
+    echo "kept $copy: not a skill in this repo; delete $marker if it is yours"
+  fi
 done
 
 if ! $PER_SESSION; then
