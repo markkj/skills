@@ -47,7 +47,7 @@ The plugin stays off until you start a session with `claude-kj`. A session canno
 |------|-----------------|:-------------:|:---------------:|
 | 1. Add this repo as a plugin source | `claude plugin marketplace add ./`, or `marketplace update` when already added | ✓ | ✓ |
 | 2. Install or update the plugin | `claude plugin install markkj-skills@markkj-skills`, then `claude plugin update` | ✓ | ✓ |
-| 3. Remove old skill copies | deletes folders in `~/.claude/skills` that hold the `.markkj-skills-installed` marker | ✓ | ✓ |
+| 3. Remove old skill copies | deletes a folder in `~/.claude/skills` only when it holds the `.markkj-skills-installed` marker and its name is a skill in this repo; other marked folders are kept and listed | ✓ | ✓ |
 | 4. Turn the plugin off by default | `claude plugin disable markkj-skills@markkj-skills` | | ✓ |
 | 5. Add the `claude-kj` alias | writes one block to `~/.zshrc` (or `~/.bashrc`) | | ✓ |
 

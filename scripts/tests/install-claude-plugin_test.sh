@@ -27,13 +27,19 @@ export MARKKJ_SHELL_RC="$TMP/zshrc"
 echo "# mine" > "$MARKKJ_SHELL_RC"
 
 # Old link-skills.sh copies load beside the plugin's skills, so the installer
-# removes them. A skill without the marker is someone else's and stays.
+# removes them. A skill without the marker is someone else's and stays. A
+# skill copied from an old copy carries the marker but has a name this repo
+# does not ship, so it stays too.
 export CLAUDE_SKILLS_DIR="$TMP/skills"
 mkdir -p "$CLAUDE_SKILLS_DIR/plan" "$CLAUDE_SKILLS_DIR/impeccable"
 echo "/old/repo" > "$CLAUDE_SKILLS_DIR/plan/.markkj-skills-installed"
 echo "# other" > "$CLAUDE_SKILLS_DIR/impeccable/SKILL.md"
+cp -R "$CLAUDE_SKILLS_DIR/plan" "$CLAUDE_SKILLS_DIR/my-plan"
+echo "# mine" > "$CLAUDE_SKILLS_DIR/my-plan/SKILL.md"
 
-sh "$ROOT/scripts/install-claude-plugin.sh" > /dev/null
+out=$(sh "$ROOT/scripts/install-claude-plugin.sh")
+[ -f "$CLAUDE_SKILLS_DIR/my-plan/SKILL.md" ] || fail "removed a copied skill this pack does not ship"
+echo "$out" | grep -q "kept $CLAUDE_SKILLS_DIR/my-plan" || fail "kept copy not reported: $out"
 grep -q "plugin marketplace add $ROOT/" "$CLAUDE_LOG" || fail "marketplace not added: $(cat "$CLAUDE_LOG")"
 grep -q "plugin install markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "plugin not installed"
 grep -q "plugin update markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "plugin not updated"
