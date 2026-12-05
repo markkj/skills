@@ -16,6 +16,8 @@ That skill creates the worktree at `~/workspace/working-place/<WORK_NAME>/<repo-
 
 A requirement spec, a design, or a plan that is not code does not load it.
 
+A proof of concept (POC) skips it too. A POC is a quick script or spike that tests whether an idea works. It lives in a scratch folder, never in the repo or a worktree, and it is thrown away. Product code is code meant to ship: anything that lands in the repo. If a POC proves out and should ship, write it again through `coding-plan`. Do not copy it into the repo as it is.
+
 ---
 
 ## Always: Humanizer
@@ -108,7 +110,7 @@ Hand side work to a subagent so its details stay out of the main context. Only t
 
 - Work that needs what was said in this conversation, unless you can pass it in a few lines.
 - A quick lookup that takes one or two tool calls.
-- Product code. That goes through [`coding-plan`](skills/coding-plan/SKILL.md) in the worktree.
+- Product code. That goes through [`coding-plan`](skills/coding-plan/SKILL.md) in the worktree. A POC does not: it needs no `coding-plan` and no worktree.
 
 ### How to hand it off
 
