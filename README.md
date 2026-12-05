@@ -100,6 +100,73 @@ You can also call any skill by name, for example `/plan` or `/design`. Claude ca
 
 **Token use:** the skills are not tuned for tokens yet. They can pull in more context than a task needs.
 
+## Manager and Workers (tmux)
+
+Run several related tasks at once. One Manager session keeps track, and each Worker runs in its own Claude Code session in a tmux window. Sessions message each other through the Manager, so you never copy text between windows.
+
+| Command | What it does |
+|---------|--------------|
+| `/manager-tmux` | Starts or recovers a group, proposes who does what, opens Workers, routes messages, runs Work Setup, and shows status. |
+| `/worker-tmux` | Runs inside a Worker window. Reads the brief, does the task with the skills the brief names, and reports back. |
+| `scripts/agent-tmux` | The small CLI both skills use for every shared change. Run it with no arguments for its commands. |
+
+### How to use it
+
+1. Start tmux, then `claude-kj`, then `/manager-tmux`. Give it a project name and a group name. It opens the Manager in a tmux session called `agent-<group>`. Switch to it.
+2. Add tickets in plain words, with skills if you want them: "add DATA-123, use workflow-high, investigate only".
+3. Approve the split, then say `dispatch`. Each Worker opens in its own window. In a new folder, answer Claude Code's trust question there first.
+4. Switch to a Worker window to talk with it directly. It tells the Manager what changed. Then go back to the Manager and say `status`.
+
+After a crash or a reboot, run this from any shell. Running it again is safe:
+
+```sh
+scripts/agent-tmux start --group "$PROJECT_PATH/<PROJECT_NAME>/groups/<group>"
+```
+
+It reopens the lost windows, resumes each saved Claude Code session with `--resume`, marks interrupted work `RecoveryPending`, and lists anything it could not confirm. Add `recover --dry-run` instead of `start` to see the plan first.
+
+### How messages are delivered
+
+| The target window | What happens |
+|-------------------|--------------|
+| Nobody is looking, its turn has ended, and its input box is empty | A pointer line is typed in. The message itself comes with that prompt. |
+| You are looking at it | A tmux notice shows, and the message is added to your next prompt there. Nothing is typed over your input. |
+| Busy, has typed text, or anything is unclear | Queued. It goes out after the next turn ends, at the next prompt, or when you switch windows. |
+
+Messages are saved before they are delivered, and they count as done only when the recipient acks them. A repeated send with the same key is ignored.
+
+### When a task is done
+
+After you approve `Completed`, the Manager runs `agent-tmux task close`. That shrinks what the group carries without touching live tasks:
+
+- The task becomes one line in the state. Its full record moves to `archive/tasks/<id>.json`, and `status` lists only live tasks.
+- Acked messages about it move to `messages/archive/`.
+- Decisions only that task used move from `group.md` to `archive/decisions.md`.
+- A Worker with no live task left has its window closed. Its session is kept, so it can be resumed later.
+- The Manager gives you a `/compact` line that keeps the live tasks. Run it in the Manager window when you choose.
+
+### Files
+
+Group files live in `$PROJECT_PATH/<PROJECT_NAME>/groups/<group>/`:
+
+```text
+state.json          live tasks in full, closed tasks as one line (written only by agent-tmux)
+messages/           one file per live message; archive/ holds acked ones for closed tasks
+archive/            full records of closed tasks, and decisions they alone used
+checkpoint/         recovery manifest and the last good state
+workers/            briefs and handoffs
+group.md            goal, scope, confirmed shared decisions
+```
+
+Each task's own `task-*.md` stays where it always was and stays the record of its lifecycle. The templates are [`templates/worker-brief.md`](templates/worker-brief.md) and [`templates/worker-handoff.md`](templates/worker-handoff.md).
+
+### Limits in this version
+
+- There is no background polling. Delivery runs when a turn ends, when a prompt is sent, or when you switch windows. Status updates when you ask.
+- A Worker's own skill gates still stop in that Worker's window. A message cannot clear them or stop a running turn.
+- Recovery needs the disk to survive. It cannot bring back a turn that was running when the machine went down. That work is marked `RecoveryPending` to be checked.
+- No autonomous loop and no registry across groups. Each Manager stands alone.
+
 ## Configure
 
 ### Project Path

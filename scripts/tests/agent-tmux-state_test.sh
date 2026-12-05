@@ -1,0 +1,132 @@
+#!/bin/sh
+# Proves the state CLI validates every shared change: ownership, allowed
+# transitions, dependency gates, stale revisions, repeated requests, path
+# boundaries, and parallel writers that must not lose an update.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+CLI="$ROOT/scripts/agent-tmux"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+fail() {
+  echo "fail: $1" >&2
+  exit 1
+}
+
+G="$TMP/proj/data/groups/oncall"
+export AGENT_TMUX_GROUP="$G"
+unset AGENT_TMUX_ID || true
+
+at() { "$CLI" "$@" 2>/dev/null; }
+field() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=process.argv[1].split(".").reduce((o,k)=>o==null?o:o[k],JSON.parse(s));console.log(typeof v==="object"?JSON.stringify(v):v)})' "$1"; }
+code_of() { field error.code; }
+
+# init is idempotent
+at init --project data >/dev/null || fail "init failed"
+[ -f "$G/state.json" ] || fail "state.json missing"
+at init --project data | field changed | grep -qx false || fail "second init should not change state"
+
+at member add --id w1 --role worker --cwd "$TMP" --as manager >/dev/null || fail "member add w1"
+at member add --id w2 --role worker --cwd "$TMP" --as manager >/dev/null || fail "member add w2"
+
+# register, with a dependency
+at task register --task A --worker w1 --title "first" --skills workflow-high --as manager | field task.state | grep -qx Ready || fail "A without deps should be Ready"
+at task register --task B --worker w2 --depends-on A --as manager | field task.state | grep -qx Pending || fail "B with open dep should be Pending"
+at task register --task A --worker w1 --as manager | code_of | grep -qx exists || fail "duplicate register should be refused"
+at task register --task C --worker nobody --as manager | code_of | grep -qx unknown_member || fail "unknown worker should be refused"
+
+# only the manager or the owning worker may change a task
+at task update --task A --status Running --as w2 | code_of | grep -qx not_owner || fail "w2 must not update A"
+at task update --task A --status Running --summary "started" --as w1 | field task.state | grep -qx Running || fail "w1 should start A"
+
+# dependency gate
+at task update --task B --status Running --as w2 | code_of | grep -qx dependency_open || fail "B must wait for A"
+
+# invalid transition
+at task update --task A --status Pending --as w1 | code_of | grep -qx bad_transition || fail "Running -> Pending must be refused"
+
+# stale revision
+rev=$(at task get --task A | field task.revision)
+at task update --task A --status Blocked --expected-revision $((rev - 1)) --as w1 | code_of | grep -qx stale_revision || fail "stale revision should be refused"
+
+# idempotent retry with a key: the second call changes nothing
+at task update --task A --status WaitingForHuman --key k1 --as w1 | field changed | grep -qx true || fail "first keyed update"
+r1=$(at task get --task A | field task.revision)
+at task update --task A --status WaitingForHuman --key k1 --as w1 | field changed | grep -qx false || fail "repeated key must not change"
+r2=$(at task get --task A | field task.revision)
+[ "$r1" = "$r2" ] || fail "repeated key bumped the revision"
+
+# Completed needs the manager and a handoff on disk
+at task update --task A --status Ready --as w1 >/dev/null
+at task update --task A --status Running --as w1 >/dev/null
+at task update --task A --status Completed --as manager | code_of | grep -qx no_handoff || fail "Completed without handoff"
+mkdir -p "$G/workers"
+echo "# handoff" > "$G/workers/w1-handoff.md"
+at task handoff --task A --artifact "$TMP/elsewhere.md" --as w1 | code_of | grep -qx outside_group || fail "handoff outside the group"
+at task handoff --task A --artifact "$G/workers/w1-handoff.md" --done --as w1 | field task.done_claimed | grep -qx true || fail "handoff --done"
+at task update --task A --status Completed --as w1 | code_of | grep -qx manager_only || fail "worker cannot mark Completed"
+at task update --task A --status Completed --as manager | field task.state | grep -qx Completed || fail "manager completes A"
+
+# B becomes Ready once A is Completed
+at task update --task B --status Ready --as w2 | field task.state | grep -qx Ready || fail "B should be Ready now"
+
+# ledger binding: must be an existing task-*.md
+at task bind-ledger --task B --path "$TMP/missing/task-b.md" --as w2 | code_of | grep -qx bad_ledger || fail "missing ledger"
+mkdir -p "$TMP/proj/data/WORK-2"
+printf '# B\n\n- **Status:** Planning\n' > "$TMP/proj/data/WORK-2/task-b.md"
+at task bind-ledger --task B --path "$TMP/proj/data/WORK-2/task-b.md" --as w2 | field task.ledger | grep -q "task-b.md" || fail "bind ledger"
+at status --compact | field tasks | grep -q '"ledger_status":"Planning"' || fail "status should read the ledger status"
+
+# a tool manifest in the owning task's folder is inside the project, so it is accepted
+mkdir -p "$TMP/proj/data/WORK-2/tools/pipes"
+echo "# manifest" > "$TMP/proj/data/WORK-2/tools/pipes/manifest.md"
+at task handoff --task B --artifact "$TMP/proj/data/WORK-2/tools/pipes/manifest.md" --as w2 | field task.handoff | grep -q "tools/pipes/manifest.md" || fail "manifest in the project folder should be accepted"
+mkdir -p "$TMP/proj/other"
+echo "# x" > "$TMP/proj/other.md"
+at task handoff --task B --artifact "$TMP/proj/other.md" --as w2 | code_of | grep -qx outside_group || fail "a file outside the project folder must be refused"
+
+# failed tasks come back only through retry
+at task update --task B --status Running --as w2 >/dev/null
+at task update --task B --status Failed --as w2 >/dev/null
+at task update --task B --status Ready --as w2 | code_of | grep -qx bad_transition || fail "Failed -> Ready needs retry"
+at task retry --task B --as manager | field task.state | grep -qx Ready || fail "retry"
+
+# close: only Completed tasks, archived in full, slim in state, hidden from status
+at task close --task B --as manager | code_of | grep -qx not_completed || fail "close needs Completed"
+at task close --task A --as w1 | code_of | grep -qx manager_only || fail "only the manager closes"
+mkdir -p "$G/messages"
+printf '{"id":"mA1","to":"w1","task":"A","type":"note","status":"acknowledged","body":"x","artifact":""}\n' > "$G/messages/mA1.json"
+printf '{"id":"mA2","to":"w1","task":"A","type":"note","status":"pending","body":"y","artifact":""}\n' > "$G/messages/mA2.json"
+out=$(at task close --task A --as manager)
+echo "$out" | field task.closed | grep -qx true || fail "close A: $out"
+echo "$out" | field compact_hint | grep -q "/compact" || fail "close should suggest /compact"
+[ -f "$G/archive/tasks/A.json" ] || fail "full task A was not archived"
+grep -q '"execution"' "$G/archive/tasks/A.json" || fail "archive should hold the full record"
+node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1])).tasks.A; if (t.execution||t.depends_on) process.exit(1)' "$G/state.json" || fail "state should keep only a slim A"
+[ -f "$G/messages/archive/mA1.json" ] || fail "acked message for A should be archived"
+[ -f "$G/messages/mA2.json" ] || fail "unacked message must stay"
+at status --compact | field tasks | grep -q '"id":"A"' && fail "closed A should be hidden from compact status"
+at status --compact | field done | grep -qx 1 || fail "status should count closed tasks"
+at status --compact --all | field tasks | grep -q '"id":"A"' || fail "--all should show closed A"
+at task close --task A --as manager | field changed | grep -qx false || fail "second close should change nothing"
+at task register --task D --worker w2 --depends-on A --as manager | field task.state | grep -qx Ready || fail "closed A still counts as Completed for deps"
+
+# parallel writers: 20 updates of the session state, none lost
+i=0
+while [ $i -lt 20 ]; do
+  "$CLI" task register --task "P$i" --worker w1 --as manager >/dev/null 2>&1 &
+  i=$((i + 1))
+done
+wait
+n=$(at status --compact | field tasks | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).filter(t=>t.id.startsWith("P")).length))')
+[ "$n" = 20 ] || fail "parallel registers lost updates: $n of 20"
+
+# a broken state file is reported, not overwritten
+cp "$G/state.json" "$TMP/good.json"
+echo '{broken' > "$G/state.json"
+at task get --task A | code_of | grep -qx corrupt_state || fail "corrupt state should be reported"
+grep -q '{broken' "$G/state.json" || fail "corrupt state was overwritten"
+cp "$TMP/good.json" "$G/state.json"
+
+echo "ok"
