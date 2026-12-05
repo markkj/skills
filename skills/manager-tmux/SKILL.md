@@ -55,7 +55,7 @@ AT="${CLAUDE_PLUGIN_ROOT}/scripts/agent-tmux"
 | **0 — Name** | Get the project name and group name from the human | Both named | Missing → ask; do not invent |
 | **1 — Path** | Run `scripts/resolve-project-path.sh`. The group is `$PROJECT_PATH/<PROJECT_NAME>/groups/<group>/` | Path printed | Project Path unset → STOP |
 | **2 — Init** | `$AT init --group <path> --project <PROJECT_NAME> --cwd <repo or worktree>` | `ok: true` (a second init changes nothing) | — |
-| **3 — Window** | If `AGENT_TMUX_ID` is not `manager` in this session, run `$AT start --group <path>`. Tell the human to switch with `tmux switch-client -t agent-<group>` (or `tmux attach -t agent-<group>`), and stop here. That window is the Manager | `created` or `resumed` lists `manager` | `no_tmux` → STOP |
+| **3 — Move here** | If `AGENT_TMUX_ID` is not `manager` in this session, move this conversation into the group's Manager window: `$AT start --group <path> --adopt-session ${CLAUDE_SESSION_ID}`. Then tell the human: type `/exit` here, then switch with `tmux switch-client -t agent-<group>` (inside tmux) or `tmux attach -t agent-<group>`. The window waits for this session to exit, then resumes it, so the conversation carries on there. Stop here | `adopted` is `manager`, or `reused` lists `manager` | `manager_exists` → the group already has a live Manager; tell the human to switch to it. `no_claude_process` → ask the human to `/exit`, then run `$AT start --group <path>` from a shell. `no_tmux` → STOP |
 | **4 — Summary** | In the Manager window, run `$AT status --compact` and `$AT inbox --pending --compact`, then show the [status table](#status) | — | — |
 
 `$AT start` is also the recovery command, after a crash or a reboot. It is safe to run any number of times. It:

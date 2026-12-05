@@ -112,7 +112,7 @@ Run several related tasks at once. One Manager session keeps track, and each Wor
 
 ### How to use it
 
-1. Start tmux, then `claude-kj`, then `/manager-tmux`. Give it a project name and a group name. It opens the Manager in a tmux session called `agent-<group>`. Switch to it.
+1. Run `claude-kj`, then `/manager-tmux`. Give it a project name and a group name. It opens a tmux session called `agent-<group>` whose Manager window takes over this same conversation. Type `/exit`, then `tmux attach -t agent-<group>` (or `tmux switch-client -t agent-<group>` inside tmux). The conversation carries on there.
 2. Add tickets in plain words, with skills if you want them: "add DATA-123, use workflow-high, investigate only".
 3. Approve the split, then say `dispatch`. Each Worker opens in its own window. In a new folder, answer Claude Code's trust question there first.
 4. Switch to a Worker window to talk with it directly. It tells the Manager what changed. Then go back to the Manager and say `status`.

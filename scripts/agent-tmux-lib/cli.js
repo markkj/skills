@@ -45,6 +45,8 @@ const USAGE = `agent-tmux <command> [--group <path>] [--as <member>]
   task get --task <id>
   status [--compact] [--all]      closed tasks are hidden unless --all
   start [--no-open]               open or recover the group's tmux windows
+  start --adopt-session <id> [--wait-pid <pid>]
+                                  move a running Claude conversation into the Manager window
   open --id <member>              open one member's window
   recover [--dry-run]
   checkpoint [--clean]
