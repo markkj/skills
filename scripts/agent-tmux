@@ -1,0 +1,4 @@
+#!/bin/sh
+# Local state and tmux CLI for manager-tmux groups. See skills/manager-tmux/SKILL.md.
+ROOT=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+exec node "$ROOT/agent-tmux-lib/cli.js" "$@"
