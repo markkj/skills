@@ -2,7 +2,7 @@
 
 Personal critical thinking. Optional. It is not the workflow, and it is not installed with the skills.
 
-Install it only when you want this thinking on your own machine: `./scripts/install-center.sh`. That script will not replace a `CLAUDE.md` you already have.
+Install it only when you want this thinking on your own machine: `./scripts/install.sh --center`. It will not replace a `CLAUDE.md` you already have.
 
 The framework other people install is the skills. Start with `/workflow-loop-fast` or `/workflow-high`.
 
