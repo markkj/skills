@@ -200,3 +200,35 @@ printf '%s' "$html" | grep -q "data-attention=\"retired-recipient:$retired_mid\"
 printf '%s' "$html" | grep -q 'replaced' || fail "a dropped task should show its reason"
 printf '%s' "$html" | grep -q '<th>Approval</th>' || fail "tasks should have an Approval column"
 echo "slice6 ok"
+
+# --- review fixes
+# a refused create leaves nothing behind
+rev=$(at status | field revision)
+at child create --id Q1 --task TQ1 --parent-task TA --brief "$(brief Q1)" --depends-on TA --as A >/dev/null || true
+[ "$(at status | field revision)" = "$rev" ] || fail "a refused create must change nothing"
+at task get --task TQ1 | code_of | grep -qx unknown_task || fail "a refused create must leave no task"
+
+# dropping a task closes, not drops, a descendant that already Completed
+at member add --id D --cwd "$TMP" --as manager >/dev/null
+at task register --task TD --worker D --as manager >/dev/null && at task update --task TD --status Running --as D >/dev/null || fail "start TD"
+at child create --id D1 --task TD1 --parent-task TD --brief "$(brief D1)" --as D >/dev/null || fail "create D1"
+at task approve --task TD1 --as human >/dev/null && at task update --task TD1 --status Running --as D1 >/dev/null || fail "start D1"
+at child create --id D11 --task TD11 --parent-task TD1 --brief "$(brief D11)" --as D1 >/dev/null || fail "create D11"
+at task approve --task TD11 --as human >/dev/null && at task update --task TD11 --status Running --as D11 >/dev/null || fail "start D11"
+echo h > "$TMP/proj/data/h-D11.md"
+at task handoff --task TD11 --artifact "$TMP/proj/data/h-D11.md" --done --as D11 >/dev/null
+at task update --task TD11 --status Completed --as D1 >/dev/null || fail "D1 completes D11"
+at task register --task TUSE --worker B --depends-on TD11 --as manager >/dev/null || fail "another branch depends on TD11"
+at task update --task TD1 --status Blocked --as D1 >/dev/null || fail "block D1"
+out=$(at task drop --task TD1 --reason "stop" --as D)
+printf '%s' "$out" | field dropped | grep -qx '\["TD1"\]' || fail "only unfinished tasks are dropped: $out"
+at status --all | grep -q '"id":"TD11","worker":"D11","state":"Completed","closed":true' || fail "a Completed descendant is closed as Completed"
+at task get --task TUSE | field task.state | grep -qx Ready || fail "a task depending on a Completed descendant is not stuck"
+
+# open child tasks are counted even when their member is not
+at limits set --children 1 --as manager >/dev/null
+at child create --id E1 --task TE1 --parent-task TD --brief "$(brief E1)" --as D >/dev/null || fail "create E1"
+at member set --id E1 --session-state retired --as E1 >/dev/null || fail "E1 retires itself"
+at child create --id E2 --task TE2 --parent-task TD --brief "$(brief E2)" --as D | expect_code limit_child_tasks "an open child task still takes the slot"
+at limits set --children 4 --as manager >/dev/null
+echo "review ok"

@@ -310,12 +310,15 @@ function open(group, actor, args) {
     if (!member) throw new CliError("unknown_member", `no member ${args.id}`);
     const byParent = !state.isManager(s, who);
     if (byParent && state.parentOf(s, member.id) !== who) throw new CliError("not_parent", `only the manager or ${state.parentOf(s, member.id)} opens ${member.id}`);
-    if (byParent && member.session_state === "retired") {
+    const reopening = byParent && member.session_state === "retired";
+    if (reopening) {
       state.reserveReopen(group, who, member.id);
       s = state.read(group);
     }
     const step = planMember(s, s.members[args.id]);
     const r = execMember(group, s, step);
+    // A reopen that did not launch gives its slot back.
+    if (reopening && r.action === "unavailable") state.memberSet(group, "system", { id: member.id, "session-state": "retired" });
     return { changed: r.action !== "reuse" && r.action !== "unavailable", ...r };
   }, { name: ".recover", timeoutMs: 30000 });
 }

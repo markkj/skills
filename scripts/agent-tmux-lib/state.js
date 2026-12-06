@@ -574,14 +574,24 @@ function drop(group, actor, args, after) {
     if (running.length) throw new CliError("descendant_running", `still running below ${task.id}: ${running.join(", ")}`, { running });
     const order = [...below].reverse().concat(task);
     const reason = String(args.reason || "").slice(0, 500);
+    const dropped = [];
+    const closed = [];
     for (const t of order) {
+      // Finished work stays Completed, so tasks in other branches that
+      // depend on it are not stuck.
+      if (t.state === "Completed") {
+        archiveTask(group, state, t, actor);
+        closed.push(t.id);
+        continue;
+      }
       t.state = "Dropped";
       t.drop_reason = reason;
       archiveTask(group, state, t, actor);
+      dropped.push(t.id);
     }
     const workers = [...new Set(order.map((t) => t.worker))];
     const done = workers.filter((w) => !Object.values(state.tasks).some((t) => t.worker === w && !t.closed));
-    return { changed: true, dropped: order.map((t) => t.id), workers_done: done };
+    return { changed: true, dropped, closed, workers_done: done };
   }, after);
 }
 

@@ -135,6 +135,12 @@ CLI_ limits set --members "$live" --as human >/dev/null
 CLI_ open --id A12 --as A1 | code_of | grep -qx limit_members || fail "reopening A12 over the limit"
 CLI_ limits set --members 8 --as human >/dev/null
 
+# a reopen whose launch fails goes back to retired, so it holds no slot
+mv "$TMP/work" "$TMP/work.gone"
+CLI_ open --id A12 --as A1 | field action | grep -qx unavailable || fail "a reopen without its folder is unavailable"
+CLI_ status | grep -q '"id":"A12","role":"worker","session_state":"retired"' || fail "a failed reopen should go back to retired"
+mv "$TMP/work.gone" "$TMP/work"
+
 # the parent completes and closes its child, which closes the child's window
 idle A11
 echo "# done" > "$G/workers/A11-TA11-handoff.md"
