@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Agent dashboard</title>
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1 id="title">Agent dashboard</h1>
+  <p class="meta"><span id="refresh">Not loaded yet.</span> <span id="stale" class="stale" hidden>Stale</span></p>
+  <p id="banner" class="banner" hidden></p>
+</header>
+<main>
+  <section aria-labelledby="h-summary"><h2 id="h-summary">Summary</h2><div id="summary" class="counts"></div></section>
+  <section aria-labelledby="h-approvals">
+    <h2 id="h-approvals">Approvals waiting</h2>
+    <p class="meta">Pick one, read the artifact, then approve or reject it. Nothing is approved for you.</p>
+    <div class="split">
+      <ul id="approvals" class="approvals"></ul>
+      <div id="detail" class="detail" hidden></div>
+    </div>
+  </section>
+  <section aria-labelledby="h-attention"><h2 id="h-attention">Attention</h2><ul id="attention" class="attention"></ul></section>
+  <section aria-labelledby="h-tree"><h2 id="h-tree">Workers</h2><div id="tree"></div></section>
+  <section aria-labelledby="h-tasks"><h2 id="h-tasks">Tasks</h2><div id="tasks"></div></section>
+</main>
+</body>
+</html>

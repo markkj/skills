@@ -69,7 +69,7 @@ async function openReport($: Engine) {
 }
 
 type Group = { dir: string; member: string; bin: string };
-type ViewResult = { ok?: boolean; path?: string; error?: { code?: string; message?: string; path?: string } };
+type ViewResult = { ok?: boolean; path?: string; url?: string; count?: number; error?: { code?: string; message?: string; path?: string } };
 
 // agent-tmux sets these on every window it opens. Outside a group they are
 // unset and the status button stays hidden.
@@ -77,6 +77,40 @@ async function findGroup($: Engine): Promise<Group | null> {
   const dir = await $.env.get("AGENT_TMUX_GROUP");
   if (!dir) return null;
   return { dir, member: (await $.env.get("AGENT_TMUX_ID")) || "", bin: (await $.env.get("AGENT_TMUX_BIN")) || "" };
+}
+
+async function runCli($: Engine, group: Group, args: string[]): Promise<{ result: ViewResult | null; why: string }> {
+  const argv = [group.bin, ...args, "--group", group.dir, ...(group.member ? ["--member", group.member] : [])];
+  let out: { exitCode: number; stdout: string; stderr: string };
+  try {
+    out = await $.process.run(argv);
+  } catch {
+    return { result: null, why: `could not run ${group.bin}` };
+  }
+  try {
+    return { result: JSON.parse(out.stdout.trim().split("\n").pop() || "") as ViewResult, why: "" };
+  } catch {
+    const why = (out.stderr || "").split("\n")[0];
+    return { result: null, why: `agent-tmux exited ${out.exitCode}${why ? `: ${why}` : ""}` };
+  }
+}
+
+// Opens the live dashboard: a local server for this group that shows state
+// and lets the human decide pending approvals. If it cannot start, the
+// read-only page opens instead and says so. No prompt, no model call.
+async function openDashboard($: Engine, group: Group) {
+  if (!group.bin) {
+    $.ui.toast("Agent status: agent-tmux CLI not found (AGENT_TMUX_BIN unset)");
+    return;
+  }
+  const { result, why } = await runCli($, group, ["dashboard", "--no-open"]);
+  if (result && result.ok && result.url) {
+    await openFile($, result.url);
+    return;
+  }
+  const err = (result && result.error) || {};
+  $.ui.toast(`Live dashboard unavailable (${err.code || why || "error"}); opening the read-only page`);
+  await openStatus($, group);
 }
 
 // Runs the read-only `agent-tmux view`; no prompt, no model call.
@@ -110,28 +144,50 @@ async function openStatus($: Engine, group: Group) {
   if (err.path) await openFile($, err.path);
 }
 
+// The number of pending approvals, read once per turn boundary. It may be a
+// turn old; the dashboard is the live view.
+let approvalsWaiting = 0;
+let group: Group | null | undefined;
+
+async function groupNow($: Engine): Promise<Group | null> {
+  if (group === undefined) group = await findGroup($).catch(() => null);
+  return group;
+}
+
+async function countApprovals($: Engine, group: Group | null | undefined) {
+  if (!group || !group.bin) return;
+  const argv = [group.bin, "approval", "list", "--pending", "--group", group.dir];
+  try {
+    const out = await $.process.run(argv);
+    const r = JSON.parse(out.stdout.trim().split("\n").pop() || "") as ViewResult;
+    if (r.ok && typeof r.count === "number") approvalsWaiting = r.count;
+  } catch {
+    // Keep the last count.
+  }
+}
+
 export const register: Register = (on, options) => {
   const tracking = (options as { track_turns?: boolean }).track_turns !== false;
   let loaded = false;
-  let group: Group | null | undefined;
 
   // The Stop hook writes the row after the turn ends, so read again when the
   // next prompt starts as well.
   on("turn.complete", async ($, event, next) => {
     const result = await next(event);
     if (tracking) await refresh($).catch(() => undefined);
+    await countApprovals($, await groupNow($)).catch(() => undefined);
     return result;
   }).catch((_$, event, next) => next(event));
 
   on("prompt.submit", async ($, event, next) => {
     if (tracking) await refresh($).catch(() => undefined);
+    await countApprovals($, await groupNow($)).catch(() => undefined);
     return next(event);
   }).catch((_$, event, next) => next(event));
 
   on("ui.render", { component: "AbovePrompt" }, async ($, event, next) => {
     const below = await next(event).catch(() => undefined);
-    if (group === undefined) group = await findGroup($).catch(() => null);
-    const g = group;
+    const g = await groupNow($);
     if (!tracking && !g) return below;
     if (tracking && !loaded) {
       loaded = true;
@@ -144,7 +200,10 @@ export const register: Register = (on, options) => {
         <Text>markkj · {tracking ? `${where} · ` : ""}</Text>
         {tracking && <Button key="open-report" label="open report" onPress={() => openReport($)} />}
         {tracking && g && <Text> </Text>}
-        {g && <Button key="open-agent-status" label="open agent status" onPress={() => openStatus($, g)} />}
+        {g && <Button key="open-agent-status" label="open agent status" onPress={() => openDashboard($, g)} />}
+        {g && <Text> </Text>}
+        {g && <Button key="open-static-status" label="static view" onPress={() => openStatus($, g)} />}
+        {g && approvalsWaiting > 0 && <Text>{` · ${approvalsWaiting} approval${approvalsWaiting === 1 ? "" : "s"}`}</Text>}
       </Box>
     );
     if (!below) return mine;

@@ -133,7 +133,15 @@ It reopens the lost windows, resumes each saved Claude Code session with `--resu
 | You are looking at it | A tmux notice shows, and the message is added to your next prompt there. Nothing is typed over your input. |
 | Busy, has typed text, or anything is unclear | Queued. It goes out after the next turn ends, at the next prompt, or when you switch windows. |
 
-Messages are saved before they are delivered, and they count as done only when the recipient acks them. An acked message leaves the inbox at once, so the inbox holds only what still needs action. A repeated send with the same key is ignored.
+Messages are saved before they are delivered, and they count as done only when the recipient acks them. An acked message leaves the inbox at once, so the inbox holds only what still needs action. A repeated send with the same key is ignored for the life of the group. The same key with other content is refused.
+
+### Approvals and the dashboard
+
+The **open agent status** button opens a live dashboard in your browser for the group. It shows the worker tree, tasks, what needs attention, and approvals waiting. There you can approve or reject a child's brief, or a coding-plan diagram, after reading it. You can still say yes in the window that asked. The **static view** button opens the older read-only page.
+
+- It runs only on `127.0.0.1`, with a one-time token, and stops after 15 idle minutes.
+- It calls no model, and it cannot decide anything but those two kinds of request.
+- The Manager is not told about routine child starts or approvals, so its context stays small.
 
 ### When a task is done
 
@@ -156,7 +164,8 @@ $PROJECT_PATH/<PROJECT_NAME>/groups/<group>/          synced with your notes
 
 ~/.claude/markkj/agent-tmux/groups/<project>-<group>-<hash>/   local only
   state.json          live tasks in full, closed tasks as one line
-  messages/           messages still waiting; archive/ keeps acked ones 7 days
+  messages/           messages still waiting; archive/ keeps the newest 30 acked,
+                      dedup/ keeps a small tombstone per keyed message
   checkpoint/         recovery manifest and the last good state
   archive/tasks/      full records of closed tasks
 ```

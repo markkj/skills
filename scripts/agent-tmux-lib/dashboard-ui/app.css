@@ -1,0 +1,24 @@
+body{font:14px/1.45 -apple-system,system-ui,sans-serif;margin:1.5rem auto;max-width:76rem;padding:0 1rem;color:#1d1d1f;background:#fff}
+h1{font-size:1.3rem;margin:0}h2{font-size:1rem;margin:1.6rem 0 .5rem;text-transform:uppercase;letter-spacing:.04em;color:#555}
+.meta{color:#555;margin:.3rem 0}.stale{background:#fef3c7;color:#92400e;border-radius:4px;padding:0 .4rem;margin-left:.4rem}
+.banner{border:1px solid #b91c1c;background:#fef2f2;padding:.6rem .8rem;border-radius:6px}
+.counts{display:flex;flex-wrap:wrap;gap:.5rem}.counts div{border:1px solid #ddd;border-radius:6px;padding:.4rem .8rem;min-width:7rem}
+.counts b{font-size:1.2rem;display:block}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.3rem .5rem;border-bottom:1px solid #eee;vertical-align:top}th{font-weight:600;color:#555}
+.split{display:grid;grid-template-columns:minmax(14rem,22rem) 1fr;gap:1rem}
+ul.approvals{list-style:none;margin:0;padding:0}ul.approvals li{margin:0 0 .4rem}
+ul.approvals button{width:100%;text-align:left;border:1px solid #ddd;border-radius:6px;background:none;padding:.5rem;font:inherit;color:inherit;cursor:pointer}
+ul.approvals button[aria-pressed="true"]{border-color:#2563eb;outline:1px solid #2563eb}
+.detail{border:1px solid #ddd;border-radius:6px;padding:.8rem}
+.detail pre{white-space:pre-wrap;word-break:break-word;max-height:28rem;overflow:auto;background:#f6f6f6;padding:.6rem;border-radius:4px}
+.actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin-top:.6rem}
+.actions button{font:inherit;padding:.35rem .8rem;border-radius:6px;border:1px solid #888;background:#fff;color:inherit;cursor:pointer}
+.actions button.primary{background:#1d4ed8;border-color:#1d4ed8;color:#fff}.actions button.danger{border-color:#b91c1c;color:#b91c1c}
+.actions button:disabled{opacity:.5;cursor:default}
+textarea{width:100%;min-height:3rem;font:inherit;margin-top:.4rem}
+.note{color:#555}.warn{color:#b45309}.ok{color:#047857}.unset{color:#aaa}.unknown{color:#b45309}.empty{color:#777}
+.depth-1{padding-left:1.2rem}.depth-2{padding-left:2.4rem}.depth-3{padding-left:3.6rem}.depth-4{padding-left:4.8rem}
+tr.retired td{color:#999}code{font-size:.9em}
+@media (max-width:720px){.split{grid-template-columns:1fr}}
+@media (prefers-color-scheme:dark){body{background:#111;color:#eee}.meta,h2,th,.note{color:#aaa}th,td,.counts div,.detail,ul.approvals button{border-color:#333}
+.detail pre{background:#1b1b1b}.actions button{background:#1b1b1b}.banner{background:#2a1111}.stale{background:#3a2a05;color:#fcd34d}}

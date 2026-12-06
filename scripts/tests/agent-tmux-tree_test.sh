@@ -53,7 +53,7 @@ printf '%s' "$out" | field task.brief | grep -qx "$b" || fail "brief should be r
 rev=$(at status | field revision)
 at child create --id A1 --task TA1 --parent-task TA --brief "$b" --key c1 --as A | field repeated | grep -qx true || fail "a repeat with the same key should be repeated"
 [ "$(at status | field revision)" = "$rev" ] || fail "a repeat must change nothing"
-at inbox --for manager --as manager | grep -q '"type":"child-started"' || fail "the manager should get child-started"
+at inbox --for manager --as manager | grep -q '"type":"child-started"' && fail "a routine child must not notify the manager"
 
 # keys are per actor: B may reuse "c1"
 at task update --task TB --status Running --as B >/dev/null || fail "start TB"

@@ -92,13 +92,14 @@ function inputState(target) {
 }
 
 // Literal text first, then Enter as its own key, so the text is never read as
-// key names. Newlines are flattened so the box holds one plain line.
+// key names. Newlines are flattened so the box holds one plain line. A failed
+// Enter after the text went in leaves the outcome unknown: stage tells which.
 function sendLine(target, text) {
   const flat = String(text).replace(/[\r\n]+/g, " ");
   const a = tmux(["send-keys", "-t", target, "-l", flat]);
-  if (!a.ok) return { ok: false, error: a.err };
+  if (!a.ok) return { ok: false, stage: "literal", error: a.err };
   const b = tmux(["send-keys", "-t", target, "Enter"]);
-  return b.ok ? { ok: true } : { ok: false, error: b.err };
+  return b.ok ? { ok: true } : { ok: false, stage: "enter", error: b.err };
 }
 
 // Shows a short notice on every client that is looking at the pane's window,
@@ -117,8 +118,21 @@ function notify(target, text) {
   return shown;
 }
 
+// The same notice for every client attached to a tmux session.
+function notifySession(session, text) {
+  const r = tmux(["list-clients", "-F", "#{client_name}\t#{session_name}"]);
+  if (!r.ok || !r.out) return 0;
+  let shown = 0;
+  for (const line of r.out.split("\n")) {
+    const [client, name] = line.split("\t");
+    if (name !== session) continue;
+    if (tmux(["display-message", "-c", client, "-d", "8000", String(text).slice(0, 200)]).ok) shown++;
+  }
+  return shown;
+}
+
 function setHook(session, name, command) {
   return tmux(["set-hook", "-t", `=${session}`, name, command]).ok;
 }
 
-module.exports = { tmux, available, hasSession, paneInfo, findWindow, openWindow, capture, inputState, sendLine, notify, setHook };
+module.exports = { tmux, available, hasSession, paneInfo, findWindow, openWindow, capture, inputState, sendLine, notify, notifySession, setHook };

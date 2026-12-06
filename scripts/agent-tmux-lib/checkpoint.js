@@ -61,6 +61,8 @@ function manifestOf(group, state, extra = {}) {
       waiting_for_human: t.state === "WaitingForHuman",
     })),
     pending_messages: pendingMessages(group),
+    approvals: Object.values(state.approvals || {}).map((a) => ({ id: a.id, task: a.task_id, kind: a.kind, status: a.status, version: a.version })),
+    outbox: Object.keys(state.outbox || {}),
     clean_shutdown: Boolean(extra.clean_shutdown),
   };
 }

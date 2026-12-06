@@ -148,4 +148,17 @@ at view >/dev/null || fail "view with no revision"
 grep -q 'undefined' "$page" && fail "page must not show undefined"
 cp "$TMP/state.bak" "$R/state.json"
 
+# a pending structured approval shows read-only, with no way to decide it here
+echo "# diagram" > "$TMP/proj/data/diagram.md"
+apr=$(at approval request --task A --kind artifact-confirm --gate-key diagram:A:1 --artifact "$TMP/proj/data/diagram.md" --key va --as w1 | field approval.id)
+[ -n "$apr" ] || fail "approval request for the view"
+before=$(listing "$R")
+at view >/dev/null || fail "view with an approval"
+[ "$before" = "$(listing "$R")" ] || fail "view must not change the runtime folder with approvals present"
+grep -q "data-approval=\"$apr\"" "$page" || fail "page should list the pending approval"
+grep -q 'This page cannot approve anything' "$page" || fail "page should say it cannot approve"
+grep -q '<form\|<button\|<script' "$page" && fail "the static page must have no form, button or script"
+grep -q "data-attention=\"approval-request:$apr:1\"" "$page" || fail "the approval should be an attention row"
+grep -q 'data-count="pending-approvals">1<' "$page" || fail "the approvals count should be 1"
+
 echo "ok"
