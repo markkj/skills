@@ -382,6 +382,19 @@ function childCreate(group, actor, args, after) {
   }, after, { keyScope: actor });
 }
 
+// A parent bringing back a retired child takes a slot again. The check and
+// the claim happen under the group lock, so a racing child create sees it.
+function reserveReopen(group, actor, id) {
+  return mutate(group, actor, "", (state) => {
+    const m = state.members[id];
+    if (!m || m.session_state !== "retired") return { changed: false };
+    checkRoom(state, parentOf(state, id), id);
+    m.session_state = "starting";
+    m.state_at = now();
+    return { changed: true, member: m };
+  });
+}
+
 function limitsSet(group, actor, args, after) {
   return mutate(group, actor, args.key, (state) => {
     requireManager(state, actor);
@@ -660,6 +673,7 @@ module.exports = {
   approve,
   drop,
   limitsSet,
+  reserveReopen,
   requireActor,
   requireManager,
   openDeps,
