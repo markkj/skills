@@ -20,7 +20,7 @@ done
 
 brief="$ROOT/templates/worker-brief.md"
 [ -f "$brief" ] || fail "missing $brief"
-for field in task_id goal paths acceptance depends_on allowed_writes return execution mode skills instructions; do
+for field in task_id parent parent_task goal paths acceptance depends_on allowed_writes return execution mode skills instructions; do
   grep -q "$field" "$brief" || fail "brief template lacks $field"
 done
 
@@ -32,6 +32,14 @@ done
 
 grep -q "templates/worker-brief.md" "$ROOT/skills/agent-tmux/manager-tmux/SKILL.md" || fail "manager-tmux must link the brief template"
 grep -q "templates/worker-handoff.md" "$ROOT/skills/agent-tmux/worker-tmux/SKILL.md" || fail "worker-tmux must link the handoff template"
+
+# Child Workers: the approval is recorded only after a human yes in the child's own window.
+worker="$ROOT/skills/agent-tmux/worker-tmux/SKILL.md"
+for phrase in "child create" "task approve --task" "--as human" "--to parent" "task drop" "## Child Workers"; do
+  grep -q -- "$phrase" "$worker" || fail "worker-tmux must cover: $phrase"
+done
+grep -q "scope or acceptance, not just its wording" "$worker" || fail "worker-tmux must send a child scope change up"
+grep -q "child-started" "$ROOT/skills/agent-tmux/manager-tmux/SKILL.md" || fail "manager-tmux must handle child-started"
 
 # Nested skills load only when the manifest names their folder.
 grep -q '"./skills/agent-tmux/"' "$ROOT/.claude-plugin/plugin.json" || fail "plugin.json must list ./skills/agent-tmux/"

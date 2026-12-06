@@ -39,11 +39,17 @@ const USAGE = `agent-tmux <command> [--group <path>] [--as <member>]
   task bind-ledger --task <id> --path <task-*.md>
   task update --task <id> --status <state> [--summary] [--expected-revision N]
   task retry --task <id>
+  task drop --task <id> --reason <text>  close a task as not done, with its open child tasks
+  task approve --task <id> --as human   record that the human said yes to a child task, in the child's window
   task close --task <id>          archive a Completed task; retire its worker when it has no live task
   task brief --task <id> --artifact <file>
   task handoff --task <id> --artifact <file> [--done]
   task get --task <id>
   status [--compact] [--all]      closed tasks are hidden unless --all
+  child create --id <member> --task <id> --parent-task <your task> --brief <group>/workers/<member>-brief.md
+               [--title] [--skills a,b] [--mode] [--instructions] [--priority] [--depends-on a,b] [--cwd]
+                                  start a child worker on part of your Running task (checks the limits)
+  limits set [--depth N] [--members N] [--children N]
   view [--member <id>] [--out <file>]
                                   write a read-only HTML status page; changes no group file
   start [--no-open]               open or recover the group's tmux windows
@@ -52,7 +58,7 @@ const USAGE = `agent-tmux <command> [--group <path>] [--as <member>]
   open --id <member>              open one member's window
   recover [--dry-run]
   checkpoint [--clean]
-  send --to <id> --type <type> [--task] [--body | --artifact]
+  send --to <id|parent|manager> --type <type> [--task] [--reply-to <message-id>] [--body | --artifact]
   broadcast --to <a,b|all> --type <type> [--task] [--body | --artifact]
   ack --message-id <id>
   inbox [--for <id>] [--pending] [--compact]
@@ -91,6 +97,10 @@ function main(argv) {
           return state.update(group, actor, args, after);
         case "retry":
           return state.retry(group, actor, args, after);
+        case "drop":
+          return require("./close").drop(group, actor, args, after);
+        case "approve":
+          return state.approve(group, actor, args, after);
         case "close":
           return require("./close").close(group, actor, args, after);
         case "brief":
@@ -101,7 +111,7 @@ function main(argv) {
           if (args.done && result.changed) {
             const s = state.read(group);
             require("./messages").send(group, actor, {
-              to: s.manager,
+              to: state.parentWorker(s, s.tasks[args.task]),
               type: "task-done",
               task: args.task,
               artifact: result.task.handoff,
@@ -118,6 +128,18 @@ function main(argv) {
           break;
       }
       break;
+    case "child":
+      if (sub === "create") {
+        const r = state.childCreate(group, actor, args, after);
+        // Sent on a repeat too, so a send lost after create is retried; the key dedupes it.
+        const s = state.read(group);
+        require("./messages").send(group, "system", { to: s.manager, type: "child-started", task: r.task.id, body: `${actor} started ${r.member.id} on ${r.task.id}`, key: `child-started-${r.task.id}` });
+        return r;
+      }
+      break;
+    case "limits":
+      if (sub === "set") return state.limitsSet(group, actor, args, after);
+      break;
     case "view":
       return require("./view").run(group, args);
     case "status": {
@@ -131,7 +153,8 @@ function main(argv) {
         runtime: require("./paths").runtime(group),
         tasks: tasks.filter((t) => args.all || !t.closed).map((t) => state.compactTask(s, t)),
         done: tasks.filter((t) => t.closed).length,
-        members: Object.values(s.members).map(state.compactMember),
+        members: Object.values(s.members).map((m) => state.compactMember(s, m)),
+        limits: state.limitsOf(s),
         pending_messages: pending.length,
       };
     }

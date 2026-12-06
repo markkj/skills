@@ -183,7 +183,7 @@ function installWindowHook(group, session) {
 function wanted(s, member) {
   if (member.role === "manager") return true;
   if (!member.session_id) return false;
-  return Object.values(s.tasks).some((t) => t.worker === member.id && t.state !== "Completed");
+  return Object.values(s.tasks).some((t) => t.worker === member.id && !t.closed && t.state !== "Completed");
 }
 
 function checkFiles(s) {
@@ -303,12 +303,22 @@ function start(group, actor, args) {
 // second session for the same member.
 function open(group, actor, args) {
   return withLock(paths.runtime(group), () => {
-    const s = state.read(group);
-    state.requireManager(s, actor || "human");
+    let s = state.read(group);
+    const who = actor || "human";
+    state.requireActor(s, who);
     const member = s.members[args.id];
     if (!member) throw new CliError("unknown_member", `no member ${args.id}`);
-    const step = planMember(s, member);
+    const byParent = !state.isManager(s, who);
+    if (byParent && state.parentOf(s, member.id) !== who) throw new CliError("not_parent", `only the manager or ${state.parentOf(s, member.id)} opens ${member.id}`);
+    const reopening = byParent && member.session_state === "retired";
+    if (reopening) {
+      state.reserveReopen(group, who, member.id);
+      s = state.read(group);
+    }
+    const step = planMember(s, s.members[args.id]);
     const r = execMember(group, s, step);
+    // A reopen that did not launch gives its slot back.
+    if (reopening && r.action === "unavailable") state.memberSet(group, "system", { id: member.id, "session-state": "retired" });
     return { changed: r.action !== "reuse" && r.action !== "unavailable", ...r };
   }, { name: ".recover", timeoutMs: 30000 });
 }

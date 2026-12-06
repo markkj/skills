@@ -1,13 +1,15 @@
 ---
 task_id: <TASK-ID>
 worker: <worker-id>
+parent: <parent member id; the Manager for a top-level task>
+parent_task: <parent TASK-ID; empty for a top-level task>
 group: <group path>
 written: <ISO-8601 time>
 ---
 
 # Brief: <TASK-ID>
 
-> Written by the Manager and registered with `agent-tmux task brief`. The Worker reads it and does not edit it. A new assignment gets a new brief.
+> Written by the Manager, or by the parent Worker for a child task, and registered with `agent-tmux task brief` (a child's brief comes with `agent-tmux child create`). The Worker reads it and does not edit it. A new assignment gets a new brief.
 
 ## goal
 
@@ -29,7 +31,7 @@ written: <ISO-8601 time>
 
 ## allowed_writes
 
-- `<paths this Worker may change>`
+- `<paths this Worker may change>` (for a child task: only paths inside its parent's own allowed_writes)
 - Its own handoff file: `workers/<worker-id>-<TASK-ID>-handoff.md`
 - Task state only through `agent-tmux task ...`
 

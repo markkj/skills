@@ -97,8 +97,9 @@ function change(group, id, fn) {
   });
 }
 
-function resolveTo(s, name) {
+function resolveTo(s, name, actor) {
   if (name === "manager") return s.manager;
+  if (name === "parent") return state.parentOf(s, actor) || s.manager;
   return name;
 }
 
@@ -128,6 +129,7 @@ function create(group, actor, s, to, args, broadcastId) {
       to,
       type,
       task: args.task || "",
+      reply_to: args["reply-to"] ? String(args["reply-to"]) : "",
       body,
       artifact,
       created: now(),
@@ -151,11 +153,12 @@ function requireSender(s, actor) {
 function send(group, actor, args) {
   const s = state.read(group);
   requireSender(s, actor);
-  const to = resolveTo(s, args.to);
+  const to = resolveTo(s, args.to, actor);
   if (!to || !s.members[to]) throw new CliError("unknown_member", `no member ${args.to} in this group`);
   const result = create(group, actor, s, to, args);
   const delivery = result.changed ? deliverFor(group, to) : { to, delivered: 0, reason: "duplicate" };
-  return { ...result, delivery };
+  // Queued anyway; only its parent or the manager can reopen a retired member.
+  return { ...result, delivery, recipient_retired: s.members[to].session_state === "retired" };
 }
 
 function broadcast(group, actor, args) {
@@ -165,7 +168,7 @@ function broadcast(group, actor, args) {
   if (!args.to || args.to === "all") {
     targets = Object.keys(s.members).filter((id) => id !== actor);
   } else {
-    targets = state.list(args.to).map((t) => resolveTo(s, t));
+    targets = state.list(args.to).map((t) => resolveTo(s, t, actor));
   }
   for (const t of targets) if (!s.members[t]) throw new CliError("unknown_member", `no member ${t} in this group`);
   const broadcastId = args.key ? `b-${args.key}` : newId("", "all");
@@ -204,6 +207,7 @@ function compact(m) {
     to: m.to,
     type: m.type,
     task: m.task,
+    reply_to: m.reply_to || "",
     body: m.body.length > 300 ? `${m.body.slice(0, 300)}…` : m.body,
     artifact: m.artifact,
     status: m.status,
