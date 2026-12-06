@@ -164,3 +164,21 @@ at task close --task TA11 --as A1 | field task.closed | grep -qx true || fail "A
 mstate A11 >/dev/null
 at status | grep -q '"id":"A11","role":"worker","session_state":"retired"' || fail "closing A11's last task should retire A11"
 echo "slice3 ok"
+
+# --- peers talk directly; the manager sees no copy
+mid=$(at send --to B --type question --body "which table?" --as A | field message.id)
+[ -n "$mid" ] && [ "$mid" != undefined ] || fail "A sends to B"
+at inbox --for B --as B | grep -q "\"id\":\"$mid\"" || fail "B gets A's message"
+at inbox --for manager --as manager | grep -q "\"id\":\"$mid\"" && fail "the manager must not get a copy"
+rid=$(at send --to A --type answer --body "events" --reply-to "$mid" --as B | field message.id)
+at inbox --for A --as A | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s).messages.find(x=>x.id===process.argv[1]);process.exit(m&&m.reply_to===process.argv[2]?0:1)})' "$rid" "$mid" || fail "a reply names the message it answers"
+at ack --message-id "$mid" --as B >/dev/null || fail "B acks"
+at send --to B --type status --body "nephew to uncle" --as A1 | field message.to | grep -qx B || fail "A1 sends across branches"
+
+# parent is a recipient name
+at send --to parent --type question --body "q" --as A1 | field message.to | grep -qx A || fail "A1's parent is A"
+at send --to parent --type question --body "q" --as A | field message.to | grep -qx manager || fail "A's parent is the manager"
+at send --to manager --type setup-request --body "need a tool" --as A1 | field message.to | grep -qx manager || fail "setup-request still reaches the root"
+at send --to A11 --type status --body "late" --as A1 | field recipient_retired | grep -qx true || fail "a send to a retired member says so"
+at send --to B --type status --body "x" --as A | field recipient_retired | grep -qx false || fail "a live recipient is not retired"
+echo "slice4 ok"

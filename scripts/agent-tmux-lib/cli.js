@@ -58,7 +58,7 @@ const USAGE = `agent-tmux <command> [--group <path>] [--as <member>]
   open --id <member>              open one member's window
   recover [--dry-run]
   checkpoint [--clean]
-  send --to <id> --type <type> [--task] [--body | --artifact]
+  send --to <id|parent|manager> --type <type> [--task] [--reply-to <message-id>] [--body | --artifact]
   broadcast --to <a,b|all> --type <type> [--task] [--body | --artifact]
   ack --message-id <id>
   inbox [--for <id>] [--pending] [--compact]
