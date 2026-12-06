@@ -134,6 +134,25 @@ function snapshot(group, member) {
     const dropped = (s.tasks[t.id].depends_on || []).filter((d) => s.tasks[d] && s.tasks[d].state === "Dropped");
     if (dropped.length) attention.push({ key: `dropped-dep:${t.id}`, text: `${t.id}: depends on dropped ${dropped.join(", ")}; drop or replace it` });
   }
+  // Older files have no approvals field: that reads as none, and nothing is
+  // written back here.
+  const isObj2 = (v) => v && typeof v === "object" && !Array.isArray(v);
+  const records = isObj2(s.approvals) ? Object.values(s.approvals).filter(isObj2) : [];
+  const pendingApprovals = require("./approvals").sortedRecords({ tasks: s.tasks, approvals: Object.fromEntries(records.map((r) => [r.id, r])) }, { pending: true }).map((r) => ({
+    id: r.id,
+    task_id: r.task_id,
+    owner: r.owner,
+    kind: r.kind,
+    gate_key: r.gate_key,
+    version: r.version,
+    priority: (s.tasks[r.task_id] || {}).priority || "",
+    summary: r.summary || "",
+    artifact: { name: path.basename(String((r.artifact || {}).path || "")), sha256: (r.artifact || {}).sha256 || "", size: (r.artifact || {}).size || 0 },
+    created_at: r.created_at,
+  }));
+  for (const a of pendingApprovals) attention.push({ key: `approval-request:${a.id}:${a.version}`, text: `${a.task_id}: ${a.kind} approval waits for a human (${a.owner})` });
+  const outbox = isObj2(s.outbox) ? Object.values(s.outbox).filter(isObj2) : [];
+  for (const e of outbox) if (e.attempts > 0) attention.push({ key: `outbox:${e.id}`, text: `notification to ${e.to} not sent yet: ${e.last_error || "retrying"}` });
   for (const m of messages) {
     if (s.members[m.to] && s.members[m.to].session_state === "retired") attention.push({ key: `retired-recipient:${m.id}`, text: `message ${m.id} waits for retired ${m.to}` });
   }
@@ -153,11 +172,14 @@ function snapshot(group, member) {
       blocked: live.filter((t) => t.state === "Blocked").length,
       closed: tasks.length - live.length,
       "unacked-messages": messages.length,
+      "pending-approvals": pendingApprovals.length,
     },
     members,
     tasks: liveTasks,
     closed: tasks.filter((t) => t.closed).map((t) => ({ id: t.id, worker: t.worker, parent_task: t.parent_task || "", state: t.state, reason: t.drop_reason || "", summary: t.summary, handoff: t.handoff })),
     attention,
+    approvals: pendingApprovals,
+    outbox: outbox.length,
     messages,
     per_recipient: perRecipient,
   };
@@ -212,6 +234,7 @@ const COUNT_LABELS = [
   ["blocked", "Blocked"],
   ["closed", "Closed tasks"],
   ["unacked-messages", "Messages not acked"],
+  ["pending-approvals", "Approvals waiting"],
 ];
 
 function render(snap) {
@@ -230,6 +253,11 @@ function render(snap) {
     snap.tasks,
     (t) => `data-task="${esc(t.id)}" data-parent-task="${esc(t.parent_task)}"`,
   );
+  const approvals = table(
+    [["Approval", "id"], ["Task", "task_id"], ["Owner", "owner"], ["Kind", "kind"], ["Gate", "gate_key"], ["Artifact", "artifact_name"], ["SHA-256", "sha"], ["Requested", "created_at"]],
+    (snap.approvals || []).map((a) => ({ ...a, artifact_name: a.artifact.name, sha: a.artifact.sha256.slice(0, 12) })),
+    (a) => `data-approval="${esc(a.id)}"`,
+  );
   const recipients = Object.entries(snap.per_recipient).map(([to, n]) => `${esc(to)}: ${n}`).join(" · ");
   const messages = table([["Message", "id"], ["Type", "type"], ["From", "from"], ["To", "to"], ["Task", "task"], ["Status", "status"], ["Created", "created"]], snap.messages);
   const closed = table([["Task", "id"], ["Worker", "worker"], ["Parent task", "parent_task"], ["State", "state"], ["Reason", "reason"], ["Summary", "summary"], ["Handoff", "handoff"]], snap.closed);
@@ -241,6 +269,9 @@ This page does not update itself. To refresh, press open agent status again.</p>
 <div class="counts">${counts}</div>
 <h2>Attention</h2>
 ${attention}
+<h2>Approvals waiting</h2>
+<p class="meta">This page cannot approve anything. Decide in the live dashboard or in the owner's window.</p>
+${approvals}
 <h2>Members</h2>
 ${members}
 <h2>Tasks</h2>
@@ -297,4 +328,4 @@ function run(group, args) {
   return { changed: false, path: file, revision: snap.header.revision, snapshot_at: snap.header.snapshot_at };
 }
 
-module.exports = { snapshot, render, run, viewsRoot };
+module.exports = { snapshot, render, run, viewsRoot, readState };

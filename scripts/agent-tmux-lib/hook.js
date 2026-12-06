@@ -24,6 +24,13 @@ function run(sub, args) {
     if (input.session_id) fields["session-id"] = input.session_id;
     if (sub === "prompt") {
       state.memberSet(group, "system", { ...fields, "session-state": "busy" });
+      // Events another command committed but could not send yet. The drain
+      // only queues and delivers messages; it never grants an approval.
+      try {
+        if (Object.keys(state.read(group).outbox).length) require("./outbox").drain(group);
+      } catch (err) {
+        note(group, `prompt outbox: ${err && err.message ? err.message : err}`);
+      }
       const text = require("./messages").takeForPrompt(group, id);
       return { text: text ? `${text}\n` : "" };
     }

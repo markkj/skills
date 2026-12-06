@@ -128,14 +128,18 @@ at inbox --for w9 | field messages | grep -qx '\[\]' || fail "inbox should be em
 at send --to w9 --type note --body "first" --key once-9 --as manager | field changed | grep -qx false || fail "a retried key after ack must not send again"
 at ack --message-id "$mid" --as w9 | field changed | grep -qx false || fail "second ack should change nothing"
 
-# archived messages older than the retention window are deleted
+# the archive keeps the newest N acked messages; a file it cannot read stays
 echo '{}' > "$R/messages/archive/old.json"
-touch -t 202001010000 "$R/messages/archive/old.json"
+sleep 0.01
 at send --to w9 --type note --body "second" --as manager >/dev/null
 mid2=$(at inbox --for w9 | field messages | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[0].id))')
-at ack --message-id "$mid2" --as w9 >/dev/null
-[ -f "$R/messages/archive/old.json" ] && fail "old archived message should be pruned"
-[ -f "$R/messages/archive/$mid.json" ] || fail "recent archived message must stay"
+AGENT_TMUX_ARCHIVE_MAX_MESSAGES=1 "$CLI" ack --message-id "$mid2" --as w9 2>/dev/null | field pruned | grep -qx 1 || fail "ack should prune down to 1"
+[ -f "$R/messages/archive/old.json" ] || fail "an unreadable archive file must be left alone"
+[ -f "$R/messages/archive/$mid.json" ] && fail "the older acked message should be pruned"
+[ -f "$R/messages/archive/$mid2.json" ] || fail "the newest acked message must stay"
+[ -f "$R/messages/dedup/$mid.json" ] || fail "a pruned keyed message keeps its tombstone"
+at send --to w9 --type note --body "first" --key once-9 --as manager | field repeated | grep -qx true || fail "a pruned key is still a repeat"
+at send --to w9 --type note --body "changed" --key once-9 --as manager | field error.code | grep -qx idempotency_conflict || fail "a reused key with new content must conflict"
 
 # parallel writers: 20 updates of the session state, none lost
 i=0

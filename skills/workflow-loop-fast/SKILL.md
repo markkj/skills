@@ -96,7 +96,7 @@ Pause the loop. Do not invent the answer. Set task `status: Blocked`. Emit [Loop
 |------|--------|-------------|
 | Open question | `discussion/questions-*.md` has an empty **A:** | User filled **A:**, or said proceed |
 | Review call | Report **Must fix** has an empty **Your call** | User wrote `fix`, `skip`, or `need more info` and said the file is filled |
-| Diagram | `coding-plan` phase 4 asks the user to confirm | User confirms or asks for a change |
+| Diagram | `coding-plan` phase 4 asks the user to confirm | User confirms or asks for a change here. In an agent-tmux group, a consumed `approved` record for that exact diagram gate also counts (see [coding-plan](../coding-plan/SKILL.md#diagram-gate-in-an-agent-tmux-group)). It clears only that gate, never an **A:** or a **Your call** |
 | Tooling | A stage STOP for `scripts/resolve-project-path.sh`, dirty git, or a missing repo | User fixes it or tells you the path |
 
 When they answer:

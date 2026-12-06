@@ -1,11 +1,15 @@
 "use strict";
 
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { CliError, withLock, writeJson, readJson, now } = require("./store");
 const paths = require("./paths");
 
 const SCHEMA = 1;
+// Approvals and the outbox were added to schema 1 without breaking older
+// readers of the other fields; their own version guards a future change.
+const APPROVAL_SCHEMA = 1;
 const KEEP_KEYS = 500;
 
 // Orchestration states only. A task's workflow lifecycle stays in its own
@@ -32,12 +36,37 @@ function stateFile(group) {
   return path.join(paths.runtime(group), "state.json");
 }
 
-function load(group) {
+// Fills in what older files lack. Returns true when the file had no
+// approval fields yet, so the first write keeps a copy of the original.
+function normalize(state) {
+  if (state.approval_schema !== undefined && state.approval_schema !== APPROVAL_SCHEMA) {
+    throw new CliError("bad_schema", `approval schema ${state.approval_schema} is not ${APPROVAL_SCHEMA}; use a newer agent-tmux`);
+  }
+  const legacy = state.approval_schema === undefined;
+  state.approval_schema = APPROVAL_SCHEMA;
+  if (!state.approvals || typeof state.approvals !== "object") state.approvals = {};
+  if (!state.outbox || typeof state.outbox !== "object") state.outbox = {};
+  return legacy;
+}
+
+function loadWith(group) {
   paths.migrate(group);
   const state = readJson(stateFile(group));
   if (!state) throw new CliError("no_group", `no group at ${group}; run init first`);
   if (state.schema !== SCHEMA) throw new CliError("bad_schema", `state schema ${state.schema} is not ${SCHEMA}`);
-  return state;
+  const legacy = normalize(state);
+  return { state, legacy };
+}
+
+function load(group) {
+  return loadWith(group).state;
+}
+
+function backupBeforeMigration(group) {
+  const backup = path.join(paths.runtime(group), "checkpoint", "state.pre-approvals.json");
+  if (fs.existsSync(backup)) return;
+  const raw = readJson(stateFile(group));
+  if (raw) writeJson(backup, raw);
 }
 
 function inside(child, parent) {
@@ -58,7 +87,7 @@ function real(p) {
 function mutate(group, actor, key, fn, after, { keyScope = "" } = {}) {
   if (key && keyScope) key = `${keyScope}:${key}`;
   return withLock(paths.runtime(group), () => {
-    const state = load(group);
+    const { state, legacy } = loadWith(group);
     if (key && state.keys && state.keys[key]) {
       return { ...state.keys[key].result, changed: false, repeated: true };
     }
@@ -74,7 +103,10 @@ function mutate(group, actor, key, fn, after, { keyScope = "" } = {}) {
       const names = Object.keys(state.keys);
       for (const old of names.slice(0, Math.max(0, names.length - KEEP_KEYS))) delete state.keys[old];
     }
-    if (result.changed || key) writeJson(stateFile(group), state);
+    if (result.changed || key) {
+      if (legacy) backupBeforeMigration(group);
+      writeJson(stateFile(group), state);
+    }
     if (result.changed && after) after(state);
     return result;
   });
@@ -204,6 +236,9 @@ function init(group, { project, managerId = "manager", cwd, actor }) {
       },
       tasks: {},
       keys: {},
+      approval_schema: APPROVAL_SCHEMA,
+      approvals: {},
+      outbox: {},
       updated: now(),
       updated_by: actor || "",
     };
@@ -430,8 +465,11 @@ function update(group, actor, args, after) {
     if (to !== task.state && !NEXT[task.state].includes(to)) {
       throw new CliError("bad_transition", `${task.state} -> ${to} is not allowed`);
     }
-    if (to === "Running" && task.state !== "Running" && task.parent_task && !task.approval) {
-      throw new CliError("approval_required", `${task.id} needs a human approval first: the human says yes in ${task.worker}'s window, then task approve --as human`);
+    if (to === "Running" && task.state !== "Running" && task.parent_task) {
+      if (!task.approval) {
+        throw new CliError("approval_required", `${task.id} needs a human approval first: the human says yes in ${task.worker}'s window or in the dashboard`);
+      }
+      checkApprovalBinding(state, task);
     }
     if (to === "Completed") {
       if (!isManager(state, actor) && !parentCompletes) throw new CliError("manager_only", "only the manager marks a task Completed");
@@ -460,6 +498,7 @@ function retry(group, actor, args, after) {
     task.state = openDeps(state, task).length ? "Pending" : "Ready";
     task.done_claimed = false;
     if (task.parent_task) task.approval = null;
+    invalidateGates(state, task, "retry");
     touch(task, actor);
     return { changed: true, task };
   }, after);
@@ -483,6 +522,12 @@ function approve(group, actor, args, after) {
     if (!task.parent_task) throw new CliError("not_child_task", `${task.id} is a top-level task; the manager asks the human for it`);
     if (task.closed || !APPROVABLE.includes(task.state)) throw new CliError("bad_transition", `${task.id} is ${task.state}`);
     if (task.approval) return { changed: false, task };
+    // With a structured request open, the direct yes must name it, so it goes
+    // through the same digest and version checks as the dashboard.
+    const open = Object.values(state.approvals).filter((a) => a.task_id === task.id && a.kind === "child-start" && a.status === "pending");
+    if (open.length) {
+      throw new CliError("approval_required", `${task.id} has approval request ${open[0].id}; run task approve --task ${task.id} --approval-id ${open[0].id} --expected-version ${open[0].version} --as human`, { approval_id: open[0].id, version: open[0].version });
+    }
     task.approval = { by: actor, at: now() };
     touch(task, actor);
     return { changed: true, task };
@@ -531,15 +576,30 @@ function setPath(group, actor, args, field, after) {
     const done = field === "handoff" && Boolean(args.done);
     // A brief may be edited in place, so any brief call on an approved child
     // takes the approval back: the human must see the new work first.
-    const rebrief = field === "brief" && task.parent_task && task.approval;
+    const openGrant = Object.values(state.approvals).some((x) => x.task_id === task.id && x.kind === "child-start" && (x.status === "pending" || x.status === "approved"));
+    const rebrief = field === "brief" && task.parent_task && (task.approval || openGrant);
     if (task[field] === file && task.done_claimed === done && !rebrief) return { changed: false, task };
     task[field] = file;
+    if (field === "brief" && task.parent_task) invalidateGates(state, task, "rebrief", "child-start");
     if (rebrief) {
       task.approval = null;
       if (task.state === "Running") task.state = "WaitingForHuman";
     }
     if (field === "handoff") task.done_claimed = done;
     touch(task, actor);
+    // The parent hears about a finished handoff through the outbox, written
+    // with this change, so a crash before the message is sent loses nothing.
+    if (done) {
+      queueEvent(state, {
+        id: `done:${task.id}:${task.revision}`,
+        key: `done-${task.id}-${task.revision}`,
+        from: actor,
+        to: parentWorker(state, task),
+        type: "task-done",
+        task: task.id,
+        artifact: file,
+      });
+    }
     return { changed: true, task };
   }, after);
 }
@@ -555,6 +615,7 @@ function close(group, actor, args, after) {
     const below = descendantTasks(state, task.id).filter((t) => !t.closed).map((t) => t.id);
     if (below.length) throw new CliError("descendants_open", `close the child tasks first: ${below.join(", ")}`, { open: below });
     if (task.state !== "Completed") throw new CliError("not_completed", `close needs Completed; ${task.id} is ${task.state}`);
+    invalidateGates(state, task, "closed");
     const slim = archiveTask(group, state, task, actor);
     const others = Object.values(state.tasks).filter((t) => t.worker === task.worker && !t.closed);
     return { changed: true, task: slim, worker_done: others.length === 0 };
@@ -581,12 +642,14 @@ function drop(group, actor, args, after) {
       // Finished work stays Completed, so tasks in other branches that
       // depend on it are not stuck.
       if (t.state === "Completed") {
+        invalidateGates(state, t, "closed");
         archiveTask(group, state, t, actor);
         closed.push(t.id);
         continue;
       }
       t.state = "Dropped";
       t.drop_reason = reason;
+      invalidateGates(state, t, "dropped");
       archiveTask(group, state, t, actor);
       dropped.push(t.id);
     }
@@ -598,7 +661,10 @@ function drop(group, actor, args, after) {
 
 function archiveTask(group, state, task, actor) {
     const archive = path.join(paths.runtime(group), "archive", "tasks", `${task.id}.json`);
-    writeJson(archive, { ...task, closed_at: now(), closed_by: actor });
+    // Approval history leaves live state with its task; unsent outbox events stay.
+    const history = Object.values(state.approvals || {}).filter((a) => a.task_id === task.id);
+    for (const a of history) delete state.approvals[a.id];
+    writeJson(archive, { ...task, approvals: history, closed_at: now(), closed_by: actor });
     const slim = {
       id: task.id,
       title: task.title,
@@ -619,6 +685,54 @@ function archiveTask(group, state, task, actor) {
     };
     state.tasks[task.id] = slim;
     return slim;
+}
+
+// A material change to a task (new brief, retry, drop, close) moves its gate
+// version on and takes back every grant not yet used. A progress update
+// does not, so an unchanged request stays valid through ordinary work.
+function invalidateGates(state, task, reason, kind) {
+  task.gate_version = (task.gate_version || 0) + 1;
+  let n = 0;
+  for (const a of Object.values(state.approvals || {})) {
+    if (a.task_id !== task.id || (kind && a.kind !== kind)) continue;
+    if (a.status !== "pending" && a.status !== "approved") continue;
+    a.status = "invalidated";
+    a.version += 1;
+    a.invalidated_at = now();
+    a.invalidation_reason = reason;
+    n++;
+  }
+  return n;
+}
+
+function sha256File(file) {
+  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+// A child approved through a structured request starts only while that grant
+// still matches the task's gate and the brief's bytes.
+function checkApprovalBinding(state, task) {
+  const id = task.approval && task.approval.approval_id;
+  if (!id) return;
+  const a = state.approvals[id];
+  if (!a || a.task_id !== task.id || !["approved", "consumed"].includes(a.status)) {
+    throw new CliError("approval_required", `${task.id}'s approval ${id} is no longer valid; request a new one`);
+  }
+  if ((a.gate_version || 0) !== (task.gate_version || 0)) throw new CliError("stale_approval", `${task.id} changed after approval ${id}; request a new one`);
+  let digest = "";
+  try {
+    digest = sha256File(a.artifact.path);
+  } catch {
+    throw new CliError("artifact_changed", `the approved brief for ${task.id} is gone; request a new approval`);
+  }
+  if (digest !== a.artifact.sha256) throw new CliError("artifact_changed", `the brief for ${task.id} changed after approval; request a new one`);
+}
+
+function queueEvent(state, ev) {
+  state.outbox = state.outbox || {};
+  if (state.outbox[ev.id]) return false;
+  state.outbox[ev.id] = { body: "", artifact: "", task: "", ...ev, created_at: now(), attempts: 0, last_error: "" };
+  return true;
 }
 
 function ledgerStatus(file) {
@@ -654,8 +768,15 @@ function compactMember(state, m) {
 
 module.exports = {
   STATES,
+  NEXT,
+  TRUSTED,
   init,
   load,
+  normalize,
+  invalidateGates,
+  checkApprovalBinding,
+  queueEvent,
+  sha256File,
   read,
   mutate,
   memberAdd,

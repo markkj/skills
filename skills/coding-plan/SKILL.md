@@ -333,6 +333,18 @@ sequenceDiagram
   Ctrl-->>C: 201
 ```
 
+#### Diagram gate in an agent-tmux group
+
+When `AGENT_TMUX_GROUP` and `AGENT_TMUX_ID` are set, this window is a Worker in a group. The human may confirm the diagram here, as always, or in the group's dashboard:
+
+1. Save the diagrams to a file in the task folder, for example `plan-<slug>-diagram.md`.
+2. Run `$AT approval request --task <task> --kind artifact-confirm --gate-key coding-plan-diagram:<task>:<n> --artifact <that file> --summary "Confirm the implementation diagram" --key diagram-<task>-<n>`, with `$AT` the agent-tmux CLI and `<n>` the diagram's attempt number.
+3. Wait. If the human confirms here, carry on as usual. If an `approval-decision` message arrives, run `$AT approval get --id <apr>`. Trust its `status`, not the message body.
+4. `approved` → `$AT approval consume --id <apr> --gate-key coding-plan-diagram:<task>:<n> --expected-version <N> --key use-<apr>`. Read the diagram file again right before you go on. A changed file needs a new request with the next `<n>`.
+5. `rejected` → read the reason, revise the diagram, then request again with the next `<n>`.
+
+The dashboard approves or rejects the diagram as a whole. A change request still comes in this window. Outside a group, this section does not apply.
+
 #### Rules
 
 - Required for non-trivial features; one diagram per feature group (or one diagram with sections).

@@ -244,6 +244,8 @@ function reconcile(group, s, steps, dryRun) {
   }
   const uncertain = [];
   const reshow = [];
+  const repaired = dryRun ? [] : messages.repair(group);
+  const quarantined = messages.quarantine(group, dryRun);
   for (const m of messages.all(group)) {
     if (m.status === "sending") uncertain.push({ id: m.id, to: m.to, type: m.type });
     if (m.status === "input-sent" && lost.has(m.to)) {
@@ -253,7 +255,7 @@ function reconcile(group, s, steps, dryRun) {
       if (!dryRun) messages.change(group, m.id, (x) => void (x.context_shown = ""));
     }
   }
-  return { recoveryPending, uncertain, reshow };
+  return { recoveryPending, uncertain, reshow, repaired, quarantined };
 }
 
 function recover(group, actor, args) {
@@ -271,10 +273,12 @@ function recover(group, actor, args) {
     const done = dryRun || args["no-open"] ? steps : steps.map((step) => execMember(group, s, step));
     const rec = reconcile(group, s, done, dryRun);
     const after = dryRun ? s : state.read(group);
+    let delivered = null;
     if (!dryRun) {
       checkpoint.write(group, after);
-      // Deliver anything queued for the windows that are back.
-      messages.deliverAll(group);
+      // Deliver anything queued for the windows that are back, after the
+      // outbox has turned committed events into messages.
+      delivered = messages.deliverAll(group);
     }
     return {
       changed: !dryRun,
@@ -290,6 +294,10 @@ function recover(group, actor, args) {
       waiting_for_human: Object.values(after.tasks).filter((t) => t.state === "WaitingForHuman").map((t) => t.id),
       uncertain_messages: rec.uncertain,
       reshown_messages: rec.reshow,
+      repaired_messages: rec.repaired,
+      quarantined_messages: rec.quarantined,
+      outbox: delivered ? delivered.outbox : { left: Object.keys(after.outbox || {}).length },
+      pending_approvals: Object.values(after.approvals || {}).filter((a) => a.status === "pending").map((a) => ({ id: a.id, task: a.task_id, kind: a.kind })),
       missing_files: checkFiles(after),
     };
   }, { name: ".recover", timeoutMs: 30000 });

@@ -6,7 +6,7 @@ const { CliError } = require("./store");
 const state = require("./state");
 const checkpoint = require("./checkpoint");
 
-const BOOLEAN = new Set(["done", "dry-run", "compact", "pending", "json", "all", "no-open", "clean"]);
+const BOOLEAN = new Set(["done", "dry-run", "compact", "pending", "json", "all", "no-open", "clean", "serve", "notify-manager"]);
 
 function parse(argv) {
   const words = [];
@@ -40,15 +40,25 @@ const USAGE = `agent-tmux <command> [--group <path>] [--as <member>]
   task update --task <id> --status <state> [--summary] [--expected-revision N]
   task retry --task <id>
   task drop --task <id> --reason <text>  close a task as not done, with its open child tasks
-  task approve --task <id> --as human   record that the human said yes to a child task, in the child's window
+  task approve --task <id> --as human [--approval-id <apr> --expected-version N]
+                                  record that the human said yes to a child task, in the child's window;
+                                  with a structured request open, name it
   task close --task <id>          archive a Completed task; retire its worker when it has no live task
   task brief --task <id> --artifact <file>
   task handoff --task <id> --artifact <file> [--done]
   task get --task <id>
   status [--compact] [--all]      closed tasks are hidden unless --all
   child create --id <member> --task <id> --parent-task <your task> --brief <group>/workers/<member>-brief.md
-               [--title] [--skills a,b] [--mode] [--instructions] [--priority] [--depends-on a,b] [--cwd]
-                                  start a child worker on part of your Running task (checks the limits)
+               [--title] [--skills a,b] [--mode] [--instructions] [--priority] [--depends-on a,b] [--cwd] [--notify-manager]
+                                  start a child worker on part of your Running task (checks the limits);
+                                  the Manager hears of it only with --notify-manager
+  approval request --task <id> --kind child-start|artifact-confirm --gate-key <g> --artifact <file> [--summary] --key <k>
+  approval list [--pending] [--for <member>]
+  approval get --id <apr>
+  approval decide --id <apr> --decision approve|reject --expected-version N [--reason] --as human --key <k>
+  approval consume --id <apr> --gate-key <g> --expected-version N --key <k>
+  dashboard [--member <id>] [--no-open]
+                                  start a local dashboard for this group; prints its one-time URL
   limits set [--depth N] [--members N] [--children N]
   view [--member <id>] [--out <file>]
                                   write a read-only HTML status page; changes no group file
@@ -61,12 +71,32 @@ const USAGE = `agent-tmux <command> [--group <path>] [--as <member>]
   send --to <id|parent|manager> --type <type> [--task] [--reply-to <message-id>] [--body | --artifact]
   broadcast --to <a,b|all> --type <type> [--task] [--body | --artifact]
   ack --message-id <id>
+  message prune [--dry-run]       keep the newest $AGENT_TMUX_ARCHIVE_MAX_MESSAGES (30) acked messages
   inbox [--for <id>] [--pending] [--compact]
   deliver [--for <id>]            try to deliver queued messages now
   hook stop|prompt|session-start  (called by plugin hooks)
 
 Every mutation accepts --key <id> so a retried call is not applied twice.
 Group defaults to $AGENT_TMUX_GROUP; actor defaults to $AGENT_TMUX_ID.`;
+
+// New commands refuse flags they do not know, so a typo is never ignored.
+const ALLOWED = {
+  "approval request": ["task", "kind", "gate-key", "artifact", "summary", "key"],
+  "approval list": ["pending", "for"],
+  "approval get": ["id"],
+  "approval decide": ["id", "decision", "expected-version", "reason", "key"],
+  "approval consume": ["id", "gate-key", "expected-version", "key"],
+  "message prune": ["dry-run"],
+  dashboard: ["member", "no-open", "serve", "descriptor"],
+};
+const COMMON = new Set(["group", "as", "help"]);
+
+function checkArgs(name, args) {
+  const ok = new Set(ALLOWED[name]);
+  for (const k of Object.keys(args)) {
+    if (!ok.has(k) && !COMMON.has(k)) throw new CliError("bad_args", `${name} does not take --${k}`);
+  }
+}
 
 function main(argv) {
   const { words, args } = parse(argv);
@@ -99,25 +129,25 @@ function main(argv) {
           return state.retry(group, actor, args, after);
         case "drop":
           return require("./close").drop(group, actor, args, after);
-        case "approve":
-          return state.approve(group, actor, args, after);
+        case "approve": {
+          if (args["approval-id"] === undefined) return state.approve(group, actor, args, after);
+          const approvals = require("./approvals");
+          const s0 = state.read(group);
+          const rec = s0.approvals[args["approval-id"]];
+          if (!rec || rec.task_id !== args.task || rec.kind !== "child-start") throw new CliError("unknown_approval", `no child-start approval ${args["approval-id"]} for ${args.task}`);
+          const r = approvals.decide(group, actor, { id: args["approval-id"], decision: "approve", "expected-version": args["expected-version"], key: args.key, source: "direct" }, after);
+          const drained = require("./outbox").drain(group);
+          return { ...r, task: state.read(group).tasks[args.task], outbox: drained };
+        }
         case "close":
           return require("./close").close(group, actor, args, after);
         case "brief":
           return state.setPath(group, actor, args, "brief", after);
         case "handoff": {
           const result = state.setPath(group, actor, args, "handoff", after);
-          // A finished handoff tells the manager without a human relay.
-          if (args.done && result.changed) {
-            const s = state.read(group);
-            require("./messages").send(group, actor, {
-              to: state.parentWorker(s, s.tasks[args.task]),
-              type: "task-done",
-              task: args.task,
-              artifact: result.task.handoff,
-              key: `done-${args.task}-${result.task.revision}`,
-            });
-          }
+          // A finished handoff tells the parent without a human relay; the
+          // event was saved with the change, so this only sends it.
+          if (args.done) result.outbox = require("./outbox").drain(group);
           return result;
         }
         case "get": {
@@ -130,10 +160,13 @@ function main(argv) {
       break;
     case "child":
       if (sub === "create") {
+        // The tree in state is the record of who started whom, so the Manager
+        // is not told about routine children unless the parent asks.
         const r = state.childCreate(group, actor, args, after);
-        // Sent on a repeat too, so a send lost after create is retried; the key dedupes it.
-        const s = state.read(group);
-        require("./messages").send(group, "system", { to: s.manager, type: "child-started", task: r.task.id, body: `${actor} started ${r.member.id} on ${r.task.id}`, key: `child-started-${r.task.id}` });
+        if (args["notify-manager"]) {
+          const s = state.read(group);
+          r.notified = require("./messages").send(group, "system", { to: s.manager, type: "child-started", task: r.task.id, body: `${actor} started ${r.member.id} on ${r.task.id}`, key: `child-started-${r.task.id}` }).changed;
+        }
         return r;
       }
       break;
@@ -156,8 +189,32 @@ function main(argv) {
         members: Object.values(s.members).map((m) => state.compactMember(s, m)),
         limits: state.limitsOf(s),
         pending_messages: pending.length,
+        pending_approvals: Object.values(s.approvals).filter((a) => a.status === "pending").length,
+        outbox: Object.keys(s.outbox).length,
       };
     }
+    case "approval": {
+      const approvals = require("./approvals");
+      const name = `approval ${sub}`;
+      if (!ALLOWED[name]) break;
+      checkArgs(name, args);
+      if (sub === "list") return approvals.list(group, args);
+      if (sub === "get") return approvals.get(group, args);
+      if (sub === "request") return approvals.request(group, actor, args, after);
+      if (sub === "consume") return approvals.consume(group, actor, args, after);
+      const r = approvals.decide(group, actor, { ...args, source: "direct" }, after);
+      return { ...r, outbox: require("./outbox").drain(group) };
+    }
+    case "message":
+      if (sub === "prune") {
+        checkArgs("message prune", args);
+        return require("./messages").prune(group, args);
+      }
+      break;
+    case "dashboard":
+      checkArgs("dashboard", args);
+      if (args.serve) return require("./dashboard").serve(group, args);
+      return require("./dashboard").launch(group, args);
     case "start":
       return require("./recover").start(group, actor, args);
     case "open":
