@@ -83,9 +83,22 @@ function snapshot(group, member) {
   const messages = readMessages(rt);
   const tasks = Object.values(s.tasks);
   const live = tasks.filter((t) => !t.closed);
-  const members = Object.values(s.members).map((m) => ({
+  // Depth-first from the root Manager, so each child sits under its parent.
+  const ordered = [];
+  const seen = new Set();
+  const visit = (id) => {
+    if (seen.has(id) || !s.members[id]) return;
+    seen.add(id);
+    ordered.push(s.members[id]);
+    for (const m of Object.values(s.members)) if (m.id !== id && state.parentOf(s, m.id) === id) visit(m.id);
+  };
+  visit(s.manager);
+  for (const m of Object.values(s.members)) visit(m.id);
+  const members = ordered.map((m) => ({
     id: m.id,
     role: m.role,
+    parent: state.parentOf(s, m.id),
+    depth: state.depthOf(s, m.id),
     session_state: m.session_state,
     window: m.window,
     tasks: live.filter((t) => t.worker === m.id).map((t) => t.id),
@@ -95,6 +108,8 @@ function snapshot(group, member) {
     title: t.title,
     priority: t.priority,
     worker: t.worker,
+    parent_task: t.parent_task || "",
+    approval: t.parent_task ? (t.approval ? `${t.approval.by} ${t.approval.at}` : "not yet") : "",
     state: t.state,
     ledger_status: state.ledgerStatus(t.ledger),
     deps_open: state.openDeps(s, t),
@@ -111,6 +126,16 @@ function snapshot(group, member) {
   }
   for (const t of liveTasks) {
     if (t.deps_open.length) attention.push({ key: `deps:${t.id}`, text: `${t.id}: waiting on ${t.deps_open.join(", ")}` });
+  }
+  for (const t of liveTasks) {
+    if (t.parent_task && t.approval === "not yet" && t.state === "WaitingForHuman") attention.push({ key: `approval:${t.id}`, text: `${t.id}: waiting for a human approval in ${t.worker}'s window` });
+  }
+  for (const t of liveTasks) {
+    const dropped = (s.tasks[t.id].depends_on || []).filter((d) => s.tasks[d] && s.tasks[d].state === "Dropped");
+    if (dropped.length) attention.push({ key: `dropped-dep:${t.id}`, text: `${t.id}: depends on dropped ${dropped.join(", ")}; drop or replace it` });
+  }
+  for (const m of messages) {
+    if (s.members[m.to] && s.members[m.to].session_state === "retired") attention.push({ key: `retired-recipient:${m.id}`, text: `message ${m.id} waits for retired ${m.to}` });
   }
   for (const m of messages) {
     if (m.status === "sending" || m.status === "unreadable") attention.push({ key: `message:${m.id}:${m.status}`, text: `message ${m.id} to ${m.to || "unknown"}: ${m.status === "sending" ? "delivery uncertain" : "unreadable"}` });
@@ -131,7 +156,7 @@ function snapshot(group, member) {
     },
     members,
     tasks: liveTasks,
-    closed: tasks.filter((t) => t.closed).map((t) => ({ id: t.id, worker: t.worker, state: t.state, summary: t.summary, handoff: t.handoff })),
+    closed: tasks.filter((t) => t.closed).map((t) => ({ id: t.id, worker: t.worker, parent_task: t.parent_task || "", state: t.state, reason: t.drop_reason || "", summary: t.summary, handoff: t.handoff })),
     attention,
     messages,
     per_recipient: perRecipient,
@@ -196,18 +221,18 @@ function render(snap) {
     ? `<ul class="attention">${snap.attention.map((a) => `<li data-attention="${esc(a.key)}">${esc(a.text)}</li>`).join("")}</ul>`
     : '<p class="empty">Nothing needs attention.</p>';
   const members = table(
-    [["Member", "id"], ["Role", "role"], ["Session", "session_state"], ["Window", "window"], ["Live tasks", "tasks"]],
-    snap.members,
-    (m) => `data-member="${esc(m.id)}"${m.session_state === "retired" ? ' class="retired"' : ""}`,
+    [["Member", "label"], ["Role", "role"], ["Parent", "parent"], ["Session", "session_state"], ["Window", "window"], ["Live tasks", "tasks"]],
+    snap.members.map((m) => ({ ...m, label: `${"\u00a0\u00a0".repeat(Math.max(0, m.depth - 1))}${m.depth > 0 ? "└ " : ""}${m.id}` })),
+    (m) => `data-member="${esc(m.id)}" data-depth="${m.depth}"${m.session_state === "retired" ? ' class="retired"' : ""}`,
   );
   const tasks = table(
-    [["Task", "id"], ["Title", "title"], ["Priority", "priority"], ["Worker", "worker"], ["Orchestration", "state"], ["Ledger", "ledger_status"], ["Open deps", "deps_open"], ["Done claimed", "done_claimed"], ["Summary", "summary"], ["Updated", "updated"]],
+    [["Task", "id"], ["Title", "title"], ["Priority", "priority"], ["Worker", "worker"], ["Parent task", "parent_task"], ["Approval", "approval"], ["Orchestration", "state"], ["Ledger", "ledger_status"], ["Open deps", "deps_open"], ["Done claimed", "done_claimed"], ["Summary", "summary"], ["Updated", "updated"]],
     snap.tasks,
-    (t) => `data-task="${esc(t.id)}"`,
+    (t) => `data-task="${esc(t.id)}" data-parent-task="${esc(t.parent_task)}"`,
   );
   const recipients = Object.entries(snap.per_recipient).map(([to, n]) => `${esc(to)}: ${n}`).join(" · ");
   const messages = table([["Message", "id"], ["Type", "type"], ["From", "from"], ["To", "to"], ["Task", "task"], ["Status", "status"], ["Created", "created"]], snap.messages);
-  const closed = table([["Task", "id"], ["Worker", "worker"], ["State", "state"], ["Summary", "summary"], ["Handoff", "handoff"]], snap.closed);
+  const closed = table([["Task", "id"], ["Worker", "worker"], ["Parent task", "parent_task"], ["State", "state"], ["Reason", "reason"], ["Summary", "summary"], ["Handoff", "handoff"]], snap.closed);
   return page(
     `Agent status · ${h.group ?? "unknown"}`,
     `<h1>Agent status · ${cell(h.project)} / ${cell(h.group)}</h1>

@@ -182,3 +182,21 @@ at send --to manager --type setup-request --body "need a tool" --as A1 | field m
 at send --to A11 --type status --body "late" --as A1 | field recipient_retired | grep -qx true || fail "a send to a retired member says so"
 at send --to B --type status --body "x" --as A | field recipient_retired | grep -qx false || fail "a live recipient is not retired"
 echo "slice4 ok"
+
+# --- the status page shows the tree
+kid=$(at status | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const t=JSON.parse(s).tasks.find(x=>x.id==="TA2"||x.id==="TA3");console.log(t.id+" "+t.worker)})')
+set -- $kid
+at task update --task "$1" --status WaitingForHuman --as "$2" >/dev/null || fail "a child waits for approval"
+retired_mid=$(at send --to A11 --type status --body "late again" --key late2 --as A1 | field message.id)
+page=$(at view | field path)
+html=$(cat "$page")
+order=$(printf '%s' "$html" | grep -o 'data-member="[^"]*"' | sed 's/data-member="//; s/"//' | tr '\n' ' ')
+case "$order" in "manager A A1 A11 A12 "*) ;; *) fail "members should be in tree order, got: $order" ;; esac
+printf '%s' "$html" | grep -q 'data-member="A11" data-depth="3"' || fail "A11 should be marked depth 3"
+printf '%s' "$html" | grep -q 'data-task="TA1" data-parent-task="TA"' || fail "TA1 row should name its parent task"
+printf '%s' "$html" | grep -q "data-attention=\"approval:$1\"" || fail "a child waiting for approval should be under attention"
+printf '%s' "$html" | grep -q 'data-attention="dropped-dep:TX"' || fail "a task waiting on a dropped task should be under attention"
+printf '%s' "$html" | grep -q "data-attention=\"retired-recipient:$retired_mid\"" || fail "a message to a retired member should be under attention"
+printf '%s' "$html" | grep -q 'replaced' || fail "a dropped task should show its reason"
+printf '%s' "$html" | grep -q '<th>Approval</th>' || fail "tasks should have an Approval column"
+echo "slice6 ok"
