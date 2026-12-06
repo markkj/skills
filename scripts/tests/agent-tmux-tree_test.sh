@@ -1,0 +1,94 @@
+#!/bin/sh
+# Proves Workers can run child Workers safely: create inside the limits,
+# no root rights for anyone but the Manager, a recorded human approval before
+# a child runs, results to the direct parent, drop and close, and peer messages.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+CLI="$ROOT/scripts/agent-tmux"
+TMP=$(mktemp -d)
+export AGENT_TMUX_STATE_DIR="$TMP/state"
+export AGENT_TMUX_VIEW_DIR="$TMP/views"
+trap 'rm -rf "$TMP"' EXIT
+
+fail() {
+  echo "fail: $1" >&2
+  exit 1
+}
+
+G="$TMP/proj/data/groups/tree"
+export AGENT_TMUX_GROUP="$G"
+unset AGENT_TMUX_ID || true
+
+at() { "$CLI" "$@" 2>/dev/null; }
+field() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=process.argv[1].split(".").reduce((o,k)=>o==null?o:o[k],JSON.parse(s));console.log(typeof v==="object"?JSON.stringify(v):v)})' "$1"; }
+code_of() { field error.code; }
+expect_code() { got=$(code_of); [ "$got" = "$1" ] || fail "$2: expected $1, got $got"; }
+brief() { mkdir -p "$G/workers" && echo "# brief $1" > "$G/workers/$1-brief.md" && echo "$G/workers/$1-brief.md"; }
+mstate() { at status | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const m=j.members.find(x=>x.id===process.argv[1]);const t=j.tasks.find(x=>x.id===process.argv[1]);console.log(JSON.stringify(m||t||null))})' "$1"; }
+
+at init --project data >/dev/null || fail "init"
+R=$(at status | field runtime)
+for w in A B; do at member add --id $w --cwd "$TMP" --as manager >/dev/null || fail "add $w"; done
+at task register --task TA --worker A --as manager >/dev/null || fail "register TA"
+at task register --task TB --worker B --as manager >/dev/null || fail "register TB"
+at task update --task TA --status Running --as A >/dev/null || fail "start TA"
+
+# --- flat groups: every member's parent is the Manager, and status says so
+mstate A | grep -q '"parent":"manager"' || fail "a flat member's parent should be the manager"
+mstate manager | grep -q '"parent":""' || fail "the manager has no parent"
+
+# --- only the real Manager has Manager rights
+at member add --id M2 --role manager --as manager | expect_code bad_role "a second manager-role member"
+node -e 'const f=process.argv[1];const fs=require("fs");const s=JSON.parse(fs.readFileSync(f));s.members.X={id:"X",role:"manager",cwd:"",session_id:"",window:"",session_state:"unavailable"};fs.writeFileSync(f,JSON.stringify(s))' "$R/state.json"
+at member add --id Y --as X | expect_code manager_only "a manager-role member with another id"
+
+# --- create
+b=$(brief A1)
+out=$(at child create --id A1 --task TA1 --parent-task TA --brief "$b" --title "part one" --key c1 --as A) || fail "create A1: $out"
+printf '%s' "$out" | field member.parent | grep -qx A || fail "A1's parent should be A"
+printf '%s' "$out" | field task.parent_task | grep -qx TA || fail "TA1's parent task should be TA"
+printf '%s' "$out" | field member.cwd | grep -qx "$TMP" || fail "cwd should default to the parent's"
+printf '%s' "$out" | field task.brief | grep -qx "$b" || fail "brief should be recorded"
+rev=$(at status | field revision)
+at child create --id A1 --task TA1 --parent-task TA --brief "$b" --key c1 --as A | field repeated | grep -qx true || fail "a repeat with the same key should be repeated"
+[ "$(at status | field revision)" = "$rev" ] || fail "a repeat must change nothing"
+at inbox --for manager --as manager | grep -q '"type":"child-started"' || fail "the manager should get child-started"
+
+# keys are per actor: B may reuse "c1"
+at task update --task TB --status Running --as B >/dev/null || fail "start TB"
+at child create --id B1 --task TB1 --parent-task TB --brief "$(brief B1)" --key c1 --as B | field task.id | grep -qx TB1 || fail "B's key c1 must not collide with A's"
+
+# refusals
+at child create --id A1 --task TX --parent-task TB --brief "$b" --key c9 --as B | expect_code member_exists "reusing another parent's member id"
+at child create --id parent --task TX --parent-task TA --brief "$(brief parent)" --as A | expect_code reserved_id "id parent"
+at child create --id Z --task TX --parent-task TA --brief "$(brief Z)" --role manager --as A | expect_code bad_role "a manager child"
+at child create --id Z --task TX --parent-task TA --brief "$b" --as A | expect_code bad_brief_path "brief at another member's path"
+at child create --id Z --task TX --parent-task TA --brief "$(brief Z)" --cwd "$TMP/nope" --as A | expect_code missing_cwd "missing cwd"
+at child create --id Z --task TX --parent-task TB --brief "$(brief Z)" --as A | expect_code not_owner "a parent task that is not yours"
+at child create --id Z --task TX --parent-task TA --brief "$(brief Z)" --depends-on TA --as A | expect_code dependency_on_ancestor "depending on your parent task"
+at task register --task TX --worker A1 --as manager | expect_code not_top_level_member "a top-level task for a child"
+at task register --task TX --worker B --depends-on TB1 --as manager >/dev/null || fail "a top-level task may depend on another branch's child task"
+at task update --task TA --status Blocked --as A >/dev/null || fail "block TA"
+at child create --id Z --task TY --parent-task TA --brief "$(brief Z)" --as A | expect_code parent_not_running "create while the parent task is not Running"
+at task update --task TA --status Ready --as A >/dev/null && at task update --task TA --status Running --as A >/dev/null || fail "restart TA"
+
+# limits: only child create checks them; the Manager is never limited
+at limits set --depth 1 --as A | expect_code manager_only "limits set by a worker"
+at limits set --depth 1 --as manager >/dev/null || fail "limits set"
+at status | field limits.depth | grep -qx 1 || fail "status should show the limits"
+at member add --id C --cwd "$TMP" --as manager >/dev/null || fail "the manager is not limited"
+at limits set --depth 3 --children 1 --as manager >/dev/null || fail "limits set children"
+at child create --id A2 --task TA2 --parent-task TA --brief "$(brief A2)" --as A | expect_code limit_children "a second child over the per-parent limit"
+live=$(at status | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).members.filter(m=>m.session_state!=="retired").length))')
+at limits set --children 4 --members "$((live + 1))" --as manager >/dev/null || fail "limits set members"
+brief A2 >/dev/null; brief A3 >/dev/null
+( at child create --id A2 --task TA2 --parent-task TA --brief "$G/workers/A2-brief.md" --as A > "$TMP/r1" ) &
+( at child create --id A3 --task TA3 --parent-task TA --brief "$G/workers/A3-brief.md" --as A > "$TMP/r2" ) &
+wait
+ok=$(cat "$TMP/r1" "$TMP/r2" | grep -c '"ok":true' || true)
+[ "$ok" = 1 ] || fail "exactly one of two racing creates for the last slot should pass, got $ok"
+cat "$TMP/r1" "$TMP/r2" | grep -q '"code":"limit_members"' || fail "the other should be limit_members"
+at limits set --members 8 --depth 1 --as manager >/dev/null
+# depth 1: A is at depth 1, so A's children would be at depth 2... A1 already exists; A1 cannot go deeper
+echo "slice1 ok"

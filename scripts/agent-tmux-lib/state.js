@@ -23,6 +23,9 @@ const NEXT = {
 const STATES = Object.keys(NEXT);
 const SESSION_STATES = ["idle", "busy", "unavailable", "starting", "retired"];
 const ROLES = ["manager", "worker", "setup"];
+// Recipient aliases, so they can never be member ids.
+const RESERVED_IDS = new Set(["parent", "manager"]);
+const DEFAULT_LIMITS = { depth: 3, members: 8, children: 4 };
 
 function stateFile(group) {
   return path.join(paths.runtime(group), "state.json");
@@ -51,7 +54,8 @@ function real(p) {
 
 // Every mutation runs under the group lock: read, check, change, write.
 // A repeated idempotency key returns the first result and changes nothing.
-function mutate(group, actor, key, fn, after) {
+function mutate(group, actor, key, fn, after, { keyScope = "" } = {}) {
+  if (key && keyScope) key = `${keyScope}:${key}`;
   return withLock(paths.runtime(group), () => {
     const state = load(group);
     if (key && state.keys && state.keys[key]) {
@@ -88,9 +92,65 @@ function memberOf(state, id) {
 const TRUSTED = new Set(["human", "system"]);
 
 function isManager(state, actor) {
-  if (TRUSTED.has(actor)) return true;
-  const m = memberOf(state, actor);
-  return Boolean(m && m.role === "manager");
+  return TRUSTED.has(actor) || Boolean(actor && actor === state.manager);
+}
+
+// Groups made before child Workers have no parent field: every member then
+// belongs to the root Manager.
+function parentOf(state, id) {
+  const m = state.members[id];
+  if (!m || id === state.manager) return "";
+  return m.parent || state.manager;
+}
+
+function depthOf(state, id) {
+  let depth = 0;
+  for (let cur = id; cur && cur !== state.manager && depth <= 64; cur = parentOf(state, cur)) depth++;
+  return depth;
+}
+
+function parentWorker(state, task) {
+  return task.parent_task && state.tasks[task.parent_task] ? state.tasks[task.parent_task].worker : state.manager;
+}
+
+function isDirectParent(state, actor, task) {
+  return Boolean(task.parent_task) && parentWorker(state, task) === actor;
+}
+
+function canDirect(state, actor, task) {
+  return isManager(state, actor) || isDirectParent(state, actor, task);
+}
+
+function childTasks(state, id) {
+  return Object.values(state.tasks).filter((t) => t.parent_task === id);
+}
+
+function descendantTasks(state, id) {
+  const out = [];
+  for (const c of childTasks(state, id)) out.push(c, ...descendantTasks(state, c.id));
+  return out;
+}
+
+function ancestorTasks(state, id) {
+  const out = [];
+  for (let t = state.tasks[id]; t && t.parent_task && out.length < 64; t = state.tasks[t.parent_task]) out.push(t.parent_task);
+  return out;
+}
+
+function limitsOf(state) {
+  return { ...DEFAULT_LIMITS, ...((state.group && state.group.limits) || {}) };
+}
+
+function liveMembers(state) {
+  return Object.values(state.members).filter((m) => m.session_state !== "retired");
+}
+
+// Group size and per-parent child count, for a new or reopened child.
+function checkRoom(state, parent, reopening) {
+  const lim = limitsOf(state);
+  if (liveMembers(state).length + 1 > lim.members) throw new CliError("limit_members", `the group already has ${lim.members} live members`, { limit: lim.members });
+  const kids = liveMembers(state).filter((m) => m.id !== reopening && parentOf(state, m.id) === parent);
+  if (kids.length + 1 > lim.children) throw new CliError("limit_children", `${parent} already has ${lim.children} live children`, { limit: lim.children });
 }
 
 function requireActor(state, actor) {
@@ -158,8 +218,9 @@ function memberAdd(group, actor, args, after) {
     requireManager(state, actor);
     const id = args.id;
     if (!id || !/^[A-Za-z0-9_.-]+$/.test(id)) throw new CliError("bad_id", "member id must be letters, digits, _ . -");
+    if (RESERVED_IDS.has(id)) throw new CliError("reserved_id", `${id} is a recipient name`);
     const role = args.role || "worker";
-    if (!ROLES.includes(role)) throw new CliError("bad_role", `role must be one of ${ROLES.join(", ")}`);
+    if (!ROLES.includes(role) || role === "manager") throw new CliError("bad_role", "role must be worker or setup");
     if (state.members[id]) return { changed: false, member: state.members[id] };
     state.members[id] = {
       id,
@@ -217,6 +278,9 @@ function register(group, actor, args, after) {
     if (state.tasks[id]) throw new CliError("exists", `task ${id} is already registered`);
     const worker = memberOf(state, args.worker);
     if (!worker || worker.role === "manager") throw new CliError("unknown_member", `no worker ${args.worker}`);
+    if (parentOf(state, worker.id) !== state.manager) {
+      throw new CliError("not_top_level_member", `${worker.id} is ${parentOf(state, worker.id)}'s child; its parent gives it work`);
+    }
     const deps = list(args["depends-on"]);
     for (const d of deps) if (!state.tasks[d]) throw new CliError("unknown_task", `dependency ${d} is not registered`);
     const skills = list(args.skills);
@@ -247,6 +311,85 @@ function register(group, actor, args, after) {
     task.state = openDeps(state, task).length ? "Pending" : "Ready";
     state.tasks[id] = task;
     return { changed: true, task };
+  }, after);
+}
+
+function childCreate(group, actor, args, after) {
+  return mutate(group, actor, args.key, (state) => {
+    requireActor(state, actor);
+    if (TRUSTED.has(actor)) throw new CliError("not_member", "a child is created by its parent worker");
+    const parentTask = taskOf(state, args["parent-task"]);
+    if (parentTask.worker !== actor) throw new CliError("not_owner", `${actor} does not own ${parentTask.id}`);
+    if (parentTask.closed || parentTask.state !== "Running") {
+      throw new CliError("parent_not_running", `${parentTask.id} is ${parentTask.state}; create children while it is Running`);
+    }
+    const id = args.id;
+    if (!id || !/^[A-Za-z0-9_.-]+$/.test(id)) throw new CliError("bad_id", "member id must be letters, digits, _ . -");
+    if (RESERVED_IDS.has(id)) throw new CliError("reserved_id", `${id} is a recipient name`);
+    if ((args.role || "worker") !== "worker") throw new CliError("bad_role", "a child is always a worker");
+    if (state.members[id]) throw new CliError("member_exists", `member ${id} already exists`);
+    const taskId = args.task;
+    if (!taskId || !/^[A-Za-z0-9_.-]+$/.test(taskId)) throw new CliError("bad_task_id", "task id must be letters, digits, _ . -");
+    if (state.tasks[taskId]) throw new CliError("exists", `task ${taskId} is already registered`);
+    const lim = limitsOf(state);
+    if (depthOf(state, actor) + 1 > lim.depth) throw new CliError("limit_depth", `children may go ${lim.depth} levels below the manager`, { limit: lim.depth });
+    checkRoom(state, actor, "");
+    const openKids = childTasks(state, parentTask.id).filter((t) => !t.closed);
+    if (openKids.length + 1 > lim.children) throw new CliError("limit_child_tasks", `${parentTask.id} already has ${lim.children} open child tasks`, { limit: lim.children });
+    const deps = list(args["depends-on"]);
+    const above = new Set([parentTask.id, ...ancestorTasks(state, parentTask.id)]);
+    for (const d of deps) {
+      if (!state.tasks[d]) throw new CliError("unknown_task", `dependency ${d} is not registered`);
+      if (above.has(d)) throw new CliError("dependency_on_ancestor", `${d} is above this task; it would wait forever`);
+    }
+    const expected = path.join(state.group.path, "workers", `${id}-brief.md`);
+    const brief = args.brief ? path.resolve(args.brief) : "";
+    if (real(brief) !== real(expected) || !fs.existsSync(brief)) throw new CliError("bad_brief_path", `the brief must exist at ${expected}`);
+    const cwd = args.cwd ? path.resolve(args.cwd) : state.members[actor].cwd;
+    if (!cwd || !fs.existsSync(cwd)) throw new CliError("missing_cwd", `working folder ${cwd || "(none)"} does not exist`);
+    const skills = list(args.skills);
+    state.members[id] = { id, role: "worker", parent: actor, cwd, session_id: "", window: "", session_state: "unavailable", skills, added: now() };
+    const task = {
+      id: taskId,
+      title: args.title || "",
+      worker: id,
+      parent_task: parentTask.id,
+      approval: null,
+      project: parentTask.project || state.group.project || "",
+      work_id: args["work-id"] || parentTask.work_id || "",
+      priority: args.priority || "",
+      depends_on: deps,
+      execution: { mode: args.mode || (skills.length ? "specified" : "auto"), skills, instructions: args.instructions || "" },
+      state: "Pending",
+      summary: "",
+      ledger: "",
+      handoff: "",
+      brief,
+      done_claimed: false,
+      revision: 1,
+      created: now(),
+      updated: now(),
+      updated_by: actor,
+    };
+    task.state = openDeps(state, task).length ? "Pending" : "Ready";
+    state.tasks[taskId] = task;
+    return { changed: true, member: state.members[id], task };
+  }, after, { keyScope: actor });
+}
+
+function limitsSet(group, actor, args, after) {
+  return mutate(group, actor, args.key, (state) => {
+    requireManager(state, actor);
+    const next = limitsOf(state);
+    for (const k of Object.keys(DEFAULT_LIMITS)) {
+      if (args[k] === undefined) continue;
+      const n = Number(args[k]);
+      if (!Number.isInteger(n) || n < 1) throw new CliError("bad_limit", `${k} must be a whole number of at least 1`);
+      next[k] = n;
+    }
+    const before = JSON.stringify(limitsOf(state));
+    state.group.limits = next;
+    return { changed: before !== JSON.stringify(next), limits: next };
   }, after);
 }
 
@@ -395,8 +538,8 @@ function compactTask(state, task) {
   };
 }
 
-function compactMember(m) {
-  return { id: m.id, role: m.role, session_state: m.session_state, window: m.window, session_id: m.session_id };
+function compactMember(state, m) {
+  return { id: m.id, role: m.role, session_state: m.session_state, window: m.window, session_id: m.session_id, parent: parentOf(state, m.id), depth: depthOf(state, m.id) };
 }
 
 module.exports = {
@@ -417,6 +560,18 @@ module.exports = {
   compactMember,
   taskOf,
   isManager,
+  parentOf,
+  depthOf,
+  parentWorker,
+  isDirectParent,
+  canDirect,
+  childTasks,
+  descendantTasks,
+  ancestorTasks,
+  limitsOf,
+  checkRoom,
+  childCreate,
+  limitsSet,
   requireActor,
   requireManager,
   openDeps,

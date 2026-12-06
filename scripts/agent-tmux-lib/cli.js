@@ -44,6 +44,10 @@ const USAGE = `agent-tmux <command> [--group <path>] [--as <member>]
   task handoff --task <id> --artifact <file> [--done]
   task get --task <id>
   status [--compact] [--all]      closed tasks are hidden unless --all
+  child create --id <member> --task <id> --parent-task <your task> --brief <group>/workers/<member>-brief.md
+               [--title] [--skills a,b] [--mode] [--instructions] [--priority] [--depends-on a,b] [--cwd]
+                                  start a child worker on part of your Running task (checks the limits)
+  limits set [--depth N] [--members N] [--children N]
   view [--member <id>] [--out <file>]
                                   write a read-only HTML status page; changes no group file
   start [--no-open]               open or recover the group's tmux windows
@@ -118,6 +122,18 @@ function main(argv) {
           break;
       }
       break;
+    case "child":
+      if (sub === "create") {
+        const r = state.childCreate(group, actor, args, after);
+        // Sent on a repeat too, so a send lost after create is retried; the key dedupes it.
+        const s = state.read(group);
+        require("./messages").send(group, "system", { to: s.manager, type: "child-started", task: r.task.id, body: `${actor} started ${r.member.id} on ${r.task.id}`, key: `child-started-${r.task.id}` });
+        return r;
+      }
+      break;
+    case "limits":
+      if (sub === "set") return state.limitsSet(group, actor, args, after);
+      break;
     case "view":
       return require("./view").run(group, args);
     case "status": {
@@ -131,7 +147,8 @@ function main(argv) {
         runtime: require("./paths").runtime(group),
         tasks: tasks.filter((t) => args.all || !t.closed).map((t) => state.compactTask(s, t)),
         done: tasks.filter((t) => t.closed).length,
-        members: Object.values(s.members).map(state.compactMember),
+        members: Object.values(s.members).map((m) => state.compactMember(s, m)),
+        limits: state.limitsOf(s),
         pending_messages: pending.length,
       };
     }
