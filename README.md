@@ -159,7 +159,7 @@ $PROJECT_PATH/<PROJECT_NAME>/groups/<group>/          synced with your notes
   archive/tasks/      full records of closed tasks
 ```
 
-`agent-tmux status` prints the local folder as `runtime`. Set `AGENT_TMUX_STATE_DIR` to move it. See [`skills/manager-tmux/README.md`](skills/manager-tmux/README.md) for the full architecture.
+`agent-tmux status` prints the local folder as `runtime`. Set `AGENT_TMUX_STATE_DIR` to move it. See [`skills/agent-tmux/manager-tmux/README.md`](skills/agent-tmux/manager-tmux/README.md) for the full architecture.
 
 Each task's own `task-*.md` stays where it always was and stays the record of its lifecycle. The templates are [`templates/worker-brief.md`](templates/worker-brief.md) and [`templates/worker-handoff.md`](templates/worker-handoff.md).
 

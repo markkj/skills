@@ -35,12 +35,15 @@ echo "# mine" > "$MARKKJ_SHELL_RC"
 export CLAUDE_SKILLS_DIR="$TMP/skills"
 mkdir -p "$CLAUDE_SKILLS_DIR/plan" "$CLAUDE_SKILLS_DIR/impeccable"
 echo "/old/repo" > "$CLAUDE_SKILLS_DIR/plan/.markkj-skills-installed"
+mkdir -p "$CLAUDE_SKILLS_DIR/manager-tmux"
+echo "/old/repo" > "$CLAUDE_SKILLS_DIR/manager-tmux/.markkj-skills-installed"
 echo "# other" > "$CLAUDE_SKILLS_DIR/impeccable/SKILL.md"
 cp -R "$CLAUDE_SKILLS_DIR/plan" "$CLAUDE_SKILLS_DIR/my-plan"
 echo "# mine" > "$CLAUDE_SKILLS_DIR/my-plan/SKILL.md"
 
 out=$(sh "$ROOT/scripts/install.sh")
 [ -f "$CLAUDE_SKILLS_DIR/my-plan/SKILL.md" ] || fail "removed a copied skill this pack does not ship"
+[ -e "$CLAUDE_SKILLS_DIR/manager-tmux" ] && fail "old copy of a skill under skills/agent-tmux/ was not removed"
 echo "$out" | grep -q "kept $CLAUDE_SKILLS_DIR/my-plan" || fail "kept copy not reported: $out"
 [ -e "$CLAUDE_SKILLS_DIR/my-plan/.markkj-skills-installed" ] && fail "marker left on a kept skill"
 out=$(sh "$ROOT/scripts/install.sh")

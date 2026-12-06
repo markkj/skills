@@ -14,7 +14,7 @@ description: >-
 
 **Do not auto-apply.** Load only when the user types `/manager-tmux` or names `manager-tmux`, or when this session was opened by `agent-tmux` as a group's manager.
 
-**Prose:** Sentences in the markdown follow [`humanizer`](../humanizer/SKILL.md). Keep this skill's headings, YAML, links, and checkboxes.
+**Prose:** Sentences in the markdown follow [`humanizer`](../../humanizer/SKILL.md). Keep this skill's headings, YAML, links, and checkboxes.
 
 One Manager owns one **group**: work that shares context. Each Worker is its own Claude Code session, running [`worker-tmux`](../worker-tmux/SKILL.md) in its own tmux window. The Manager sends a short brief and reads back short state and handoffs. It never loads a Worker's transcript. There is no registry above Managers. Each group stands alone.
 
@@ -99,7 +99,7 @@ Run for each task the human approved for dispatch:
 | Step | Do | STOP if |
 |------|----|---------|
 | **1 — Ready** | `$AT task get --task <id>` shows `Ready` | `Pending` → name the open dependencies |
-| **2 — Brief** | Write `workers/<worker-id>-brief.md` from [`templates/worker-brief.md`](../../templates/worker-brief.md), with only the confirmed group decisions that touch this task. Then `$AT task brief --task <id> --artifact <brief path>` | A required field is unknown → ask |
+| **2 — Brief** | Write `workers/<worker-id>-brief.md` from [`templates/worker-brief.md`](../../../templates/worker-brief.md), with only the confirmed group decisions that touch this task. Then `$AT task brief --task <id> --artifact <brief path>` | A required field is unknown → ask |
 | **3 — Open** | `$AT open --id <worker-id>` | `unavailable` → report the reason; ask before anything else |
 | **4 — Hand over** | If the result's `action` is `new` or `resume`, the first prompt already points at the brief. If it is `reuse`, run `$AT send --to <worker-id> --type new-brief --task <id> --artifact <brief path> --key brief-<id>-<rev>` | — |
 | **5 — Tell** | Say which window holds the Worker. In a new worktree folder, Claude Code first asks whether to trust the folder, so tell the human to answer it there. Never answer it for them | — |
@@ -209,4 +209,4 @@ Refresh runs when the human asks. There is no background polling.
 
 **Never read:** Worker transcripts, whole repos, raw logs.
 
-Keep `group.md` under about 600 words: goal, scope, and confirmed shared decisions. Rewrite old detail instead of appending. See [`CONTEXT.md`](../../CONTEXT.md).
+Keep `group.md` under about 600 words: goal, scope, and confirmed shared decisions. Rewrite old detail instead of appending. See [`CONTEXT.md`](../../../CONTEXT.md).

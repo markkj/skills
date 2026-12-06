@@ -11,7 +11,7 @@ fail() {
 }
 
 for skill in manager-tmux worker-tmux; do
-  file="$ROOT/skills/$skill/SKILL.md"
+  file="$ROOT/skills/agent-tmux/$skill/SKILL.md"
   [ -f "$file" ] || fail "missing $file"
   [ "$(sed -n 1p "$file")" = "---" ] || fail "$skill: frontmatter must start on line 1"
   grep -q "^name: $skill\$" "$file" || fail "$skill: name must equal the folder name"
@@ -30,7 +30,15 @@ for field in task_id status findings decisions blockers pending_human artifacts 
   grep -q "$field" "$handoff" || fail "handoff template lacks $field"
 done
 
-grep -q "templates/worker-brief.md" "$ROOT/skills/manager-tmux/SKILL.md" || fail "manager-tmux must link the brief template"
-grep -q "templates/worker-handoff.md" "$ROOT/skills/worker-tmux/SKILL.md" || fail "worker-tmux must link the handoff template"
+grep -q "templates/worker-brief.md" "$ROOT/skills/agent-tmux/manager-tmux/SKILL.md" || fail "manager-tmux must link the brief template"
+grep -q "templates/worker-handoff.md" "$ROOT/skills/agent-tmux/worker-tmux/SKILL.md" || fail "worker-tmux must link the handoff template"
+
+# Nested skills load only when the manifest names their folder.
+grep -q '"./skills/agent-tmux/"' "$ROOT/.claude-plugin/plugin.json" || fail "plugin.json must list ./skills/agent-tmux/"
+for f in "$ROOT"/skills/agent-tmux/*/*.md; do
+  for link in $(grep -o '](\.[^)#]*' "$f" | sed 's/^](//'); do
+    [ -e "$(dirname "$f")/$link" ] || fail "broken link in $f: $link"
+  done
+done
 
 echo "ok"

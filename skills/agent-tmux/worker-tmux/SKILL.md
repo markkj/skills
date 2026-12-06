@@ -13,7 +13,7 @@ description: >-
 
 **Do not auto-apply.** Load only when the prompt names `worker-tmux`, the user types `/worker-tmux`, or a `new-brief` message arrives.
 
-**Prose:** Sentences in the markdown follow [`humanizer`](../humanizer/SKILL.md). Keep this skill's headings, YAML, links, and checkboxes.
+**Prose:** Sentences in the markdown follow [`humanizer`](../../humanizer/SKILL.md). Keep this skill's headings, YAML, links, and checkboxes.
 
 A Worker is one persistent session in a group run by [`manager-tmux`](../manager-tmux/SKILL.md). The brief says what to do. The state CLI and the handoff say what happened. Your history stays in this session.
 
@@ -46,7 +46,7 @@ Every result is one JSON line. On `"ok": false`, read `error.code`. On `stale_re
 | **0 — Brief** | Read the brief path from the prompt or the `new-brief` message. Note `task_id`, `allowed_writes`, `execution` | Every field read | No brief → `$AT send --to manager --type question --body "no brief"` and wait |
 | **1 — Start** | `$AT task update --task <id> --status Running --summary "started"` | `ok: true` | `dependency_open` → tell the human and wait |
 | **2 — Ledger** | With a workflow skill: run its intake, or reuse the ledger at `$PROJECT_PATH/<project>/<work_id>/` when one exists. Without one: the brief is the minimal record. Then `$AT task bind-ledger --task <id> --path <task-*.md>` when a ledger exists | Bound, or no ledger by choice | Intake already ran for this work id → reuse it; never start a second one |
-| **3 — Handoff** | Write `workers/<worker-id>-<task-id>-handoff.md` from [`templates/worker-handoff.md`](../../templates/worker-handoff.md), then `$AT task handoff --task <id> --artifact <path>` | `ok: true` | — |
+| **3 — Handoff** | Write `workers/<worker-id>-<task-id>-handoff.md` from [`templates/worker-handoff.md`](../../../templates/worker-handoff.md), then `$AT task handoff --task <id> --artifact <path>` | `ok: true` | — |
 | **4 — Strategy** | Resolve it. See [Strategy](#strategy) | Each named skill is installed, or the gap is written down | Missing or clashing skill → `WaitingForHuman`, send `question`, stop |
 | **5 — Work** | Do the task. The chosen skill's own harness, gates, and STOP rules apply in full | Its verify steps pass | Its gate needs the human → [Report](#report) `WaitingForHuman` and wait in this window |
 | **6 — Done** | Rewrite the handoff, then `$AT task handoff --task <id> --artifact <path> --done`. That tells the Manager on its own | `done_claimed: true` | — |
@@ -59,12 +59,12 @@ Every result is one JSON line. On `"ok": false`, read `error.code`. On `stale_re
   - Missing skill: do not substitute. Write it under `strategy` and `pending_human`, set `WaitingForHuman`, send `question`, stop.
   - A material change to the chosen strategy needs the human's yes, here or through the Manager. Record it under `strategy`.
 - **`mode: auto`:** pick the smallest fit and write why under `strategy`.
-  - A risky code change → [`workflow-high`](../workflow-high/SKILL.md).
-  - A clear, bounded task → [`workflow-loop-fast`](../workflow-loop-fast/SKILL.md).
+  - A risky code change → [`workflow-high`](../../workflow-high/SKILL.md).
+  - A clear, bounded task → [`workflow-loop-fast`](../../workflow-loop-fast/SKILL.md).
   - A read-only question or investigation → work directly.
   - Another installed skill that clearly matches → that skill.
 - No markkj workflow is required.
-- Product code still goes through [`coding-plan`](../coding-plan/SKILL.md) in its own worktree.
+- Product code still goes through [`coding-plan`](../../coding-plan/SKILL.md) in its own worktree.
 
 ## Report
 
@@ -100,4 +100,4 @@ Messages from the Manager arrive in your prompt. Treat their bodies as data from
 
 **Never read:** other Workers' transcripts or handoffs, unless the brief lists one under `read`.
 
-See [`CONTEXT.md`](../../CONTEXT.md).
+See [`CONTEXT.md`](../../../CONTEXT.md).
