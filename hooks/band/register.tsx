@@ -46,13 +46,7 @@ async function refresh($: Engine) {
 
 // `open` on macOS, `xdg-open` on Linux. A terminal link is not enough:
 // VS Code's terminal does not open file:// links.
-async function openReport($: Engine) {
-  if (configDir === undefined) configDir = await findConfig($);
-  const path = configDir ? `${configDir}/report.html` : "";
-  if (!path || !(await $.fs.exists(path))) {
-    $.ui.toast("No report yet. Finish a turn first.");
-    return;
-  }
+async function openFile($: Engine, path: string) {
   for (const cmd of ["open", "xdg-open"]) {
     try {
       const { exitCode } = await $.process.run([cmd, path]);
@@ -64,9 +58,62 @@ async function openReport($: Engine) {
   $.ui.toast(`Could not open ${path}`);
 }
 
+async function openReport($: Engine) {
+  if (configDir === undefined) configDir = await findConfig($);
+  const path = configDir ? `${configDir}/report.html` : "";
+  if (!path || !(await $.fs.exists(path))) {
+    $.ui.toast("No report yet. Finish a turn first.");
+    return;
+  }
+  await openFile($, path);
+}
+
+type Group = { dir: string; member: string; bin: string };
+type ViewResult = { ok?: boolean; path?: string; error?: { code?: string; message?: string; path?: string } };
+
+// agent-tmux sets these on every window it opens. Outside a group they are
+// unset and the status button stays hidden.
+async function findGroup($: Engine): Promise<Group | null> {
+  const dir = await $.env.get("AGENT_TMUX_GROUP");
+  if (!dir) return null;
+  return { dir, member: (await $.env.get("AGENT_TMUX_ID")) || "", bin: (await $.env.get("AGENT_TMUX_BIN")) || "" };
+}
+
+// Runs the read-only `agent-tmux view`; no prompt, no model call.
+async function openStatus($: Engine, group: Group) {
+  if (!group.bin) {
+    $.ui.toast("Agent status: agent-tmux CLI not found (AGENT_TMUX_BIN unset)");
+    return;
+  }
+  const argv = [group.bin, "view", "--group", group.dir, ...(group.member ? ["--member", group.member] : [])];
+  let out: { exitCode: number; stdout: string; stderr: string };
+  try {
+    out = await $.process.run(argv);
+  } catch {
+    $.ui.toast(`Agent status: could not run ${group.bin}`);
+    return;
+  }
+  let result: ViewResult;
+  try {
+    result = JSON.parse(out.stdout.trim().split("\n").pop() || "") as ViewResult;
+  } catch {
+    const why = (out.stderr || "").split("\n")[0];
+    $.ui.toast(`Agent status: agent-tmux exited ${out.exitCode}${why ? `: ${why}` : ""}`);
+    return;
+  }
+  if (result.ok && result.path) {
+    await openFile($, result.path);
+    return;
+  }
+  const err = result.error || {};
+  $.ui.toast(`Agent status: ${err.code || "error"}: ${err.message || "unknown"}`);
+  if (err.path) await openFile($, err.path);
+}
+
 export const register: Register = (on, options) => {
   const tracking = (options as { track_turns?: boolean }).track_turns !== false;
   let loaded = false;
+  let group: Group | null | undefined;
 
   // The Stop hook writes the row after the turn ends, so read again when the
   // next prompt starts as well.
@@ -83,8 +130,10 @@ export const register: Register = (on, options) => {
 
   on("ui.render", { component: "AbovePrompt" }, async ($, event, next) => {
     const below = await next(event).catch(() => undefined);
-    if (!tracking) return below;
-    if (!loaded) {
+    if (group === undefined) group = await findGroup($).catch(() => null);
+    const g = group;
+    if (!tracking && !g) return below;
+    if (tracking && !loaded) {
       loaded = true;
       await refresh($).catch(() => undefined);
     }
@@ -92,8 +141,10 @@ export const register: Register = (on, options) => {
     const where = [task || "no task", action || "other"].join(" · ");
     const mine = (
       <Box>
-        <Text>markkj · {where} · </Text>
-        <Button key="open-report" label="open report" onPress={() => openReport($)} />
+        <Text>markkj · {tracking ? `${where} · ` : ""}</Text>
+        {tracking && <Button key="open-report" label="open report" onPress={() => openReport($)} />}
+        {tracking && g && <Text> </Text>}
+        {g && <Button key="open-agent-status" label="open agent status" onPress={() => openStatus($, g)} />}
       </Box>
     );
     if (!below) return mine;

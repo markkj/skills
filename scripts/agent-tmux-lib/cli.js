@@ -44,6 +44,8 @@ const USAGE = `agent-tmux <command> [--group <path>] [--as <member>]
   task handoff --task <id> --artifact <file> [--done]
   task get --task <id>
   status [--compact] [--all]      closed tasks are hidden unless --all
+  view [--member <id>] [--out <file>]
+                                  write a read-only HTML status page; changes no group file
   start [--no-open]               open or recover the group's tmux windows
   start --adopt-session <id> [--wait-pid <pid>]
                                   move a running Claude conversation into the Manager window
@@ -116,6 +118,8 @@ function main(argv) {
           break;
       }
       break;
+    case "view":
+      return require("./view").run(group, args);
     case "status": {
       const s = state.read(group);
       const pending = checkpoint.pendingMessages(group);
