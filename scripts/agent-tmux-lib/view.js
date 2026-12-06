@@ -49,8 +49,9 @@ function readMessages(rt) {
   let names = [];
   try {
     names = fs.readdirSync(dir);
-  } catch {
-    return [];
+  } catch (err) {
+    if (err.code === "ENOENT") return [];
+    throw new CliError("messages_unreadable", `cannot read ${dir}: ${err.code || err.message}`);
   }
   const out = [];
   for (const name of names.sort()) {
@@ -208,9 +209,9 @@ function render(snap) {
   const messages = table([["Message", "id"], ["Type", "type"], ["From", "from"], ["To", "to"], ["Task", "task"], ["Status", "status"], ["Created", "created"]], snap.messages);
   const closed = table([["Task", "id"], ["Worker", "worker"], ["State", "state"], ["Summary", "summary"], ["Handoff", "handoff"]], snap.closed);
   return page(
-    `Agent status · ${h.group}`,
+    `Agent status · ${h.group ?? "unknown"}`,
     `<h1>Agent status · ${cell(h.project)} / ${cell(h.group)}</h1>
-<p class="meta">Snapshot ${esc(h.snapshot_at)} · rev ${esc(h.revision)} · viewing as ${cell(h.member)}<br>
+<p class="meta">Snapshot ${esc(h.snapshot_at)} · rev ${cell(h.revision)} · viewing as ${cell(h.member)}<br>
 This page does not update itself. To refresh, press open agent status again.</p>
 <div class="counts">${counts}</div>
 <h2>Attention</h2>
@@ -246,7 +247,8 @@ function write(file, html) {
   try {
     writeAtomic(file, html);
   } catch (err) {
-    throw new CliError("view_write_failed", `cannot write ${file}: ${err.code || err.message}`, { path: file });
+    // No path: the file there, if any, is an older page.
+    throw new CliError("view_write_failed", `cannot write ${file}: ${err.code || err.message}`);
   }
 }
 

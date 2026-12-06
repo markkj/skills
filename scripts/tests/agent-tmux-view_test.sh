@@ -133,5 +133,19 @@ after=$(listing "$OLD"; ls "$AGENT_TMUX_STATE_DIR")
 # the views folder cannot be written
 : > "$TMP/notadir"
 AGENT_TMUX_VIEW_DIR="$TMP/notadir" at view | code_of | grep -qx view_write_failed || fail "unwritable views folder should be view_write_failed"
+AGENT_TMUX_VIEW_DIR="$TMP/notadir" at view | field error.path | grep -qx undefined || fail "a failed write must not point at an older page"
+
+# an unreadable messages folder is an error, not "no messages"
+if [ "$(id -u)" != 0 ]; then
+  chmod 000 "$R/messages"
+  at view | code_of | grep -qx messages_unreadable || fail "unreadable messages folder should be messages_unreadable"
+  chmod 755 "$R/messages"
+fi
+
+# a missing revision or group name shows as unknown, never "undefined"
+node -e 'const f=process.argv[1];const fs=require("fs");const s=JSON.parse(fs.readFileSync(f));delete s.revision;delete s.group.name;fs.writeFileSync(f,JSON.stringify(s))' "$R/state.json"
+at view >/dev/null || fail "view with no revision"
+grep -q 'undefined' "$page" && fail "page must not show undefined"
+cp "$TMP/state.bak" "$R/state.json"
 
 echo "ok"
