@@ -323,6 +323,7 @@ function childCreate(group, actor, args, after) {
   return mutate(group, actor, args.key, (state) => {
     requireActor(state, actor);
     if (TRUSTED.has(actor)) throw new CliError("not_member", "a child is created by its parent worker");
+    if (state.members[actor].role !== "worker") throw new CliError("not_worker", "only a worker creates children");
     const parentTask = taskOf(state, args["parent-task"]);
     if (parentTask.worker !== actor) throw new CliError("not_owner", `${actor} does not own ${parentTask.id}`);
     if (parentTask.closed || parentTask.state !== "Running") {
@@ -648,7 +649,7 @@ function compactTask(state, task) {
 }
 
 function compactMember(state, m) {
-  return { id: m.id, role: m.role, session_state: m.session_state, window: m.window, session_id: m.session_id, parent: parentOf(state, m.id), depth: depthOf(state, m.id) };
+  return { id: m.id, role: m.role, session_state: m.session_state, window: m.window, session_id: m.session_id, parent: parentOf(state, m.id), depth: depthOf(state, m.id), tasks: Object.values(state.tasks).filter((t) => t.worker === m.id && !t.closed).map((t) => t.id) };
 }
 
 module.exports = {

@@ -54,7 +54,7 @@ Every result is one JSON line. On `"ok": false`, read `error.code`. On `stale_re
 | **5 — Work** | Do the task. The chosen skill's own harness, gates, and STOP rules apply in full | Its verify steps pass | Its gate needs the human → [Report](#report) `WaitingForHuman` and wait in this window |
 | **6 — Done** | Rewrite the handoff, then `$AT task handoff --task <id> --artifact <path> --done`. That tells your parent on its own | `done_claimed: true` | Child tasks of yours not Completed or Dropped → finish them first. See [Child Workers](#child-workers) |
 
-For a child task, your parent checks the handoff and sets `Completed`. For a top-level task, the Manager sets it after the human approves. Keep the handoff accurate until then. Once your last task is closed, the Manager closes your window. Your session stays resumable, and your final handoff is what later readers see, so make it complete.
+For a child task, your parent checks the handoff and sets `Completed`. For a top-level task, the Manager sets it after the human approves. Keep the handoff accurate until then. Once your last task is closed (by your parent for a child task, by the Manager for a top-level one), your window closes. Your session stays resumable, and your final handoff is what later readers see, so make it complete.
 
 ## Strategy
 

@@ -231,4 +231,8 @@ at child create --id E1 --task TE1 --parent-task TD --brief "$(brief E1)" --as D
 at member set --id E1 --session-state retired --as E1 >/dev/null || fail "E1 retires itself"
 at child create --id E2 --task TE2 --parent-task TD --brief "$(brief E2)" --as D | expect_code limit_child_tasks "an open child task still takes the slot"
 at limits set --children 4 --as manager >/dev/null
+mstate A | grep -q '"tasks":\["TA"\]' || fail "status should list a member's live tasks"
+at member add --id S --role setup --cwd "$TMP" --as manager >/dev/null
+at task register --task TS --worker S --as manager >/dev/null && at task update --task TS --status Running --as S >/dev/null || fail "start TS"
+at child create --id S1 --task TS1 --parent-task TS --brief "$(brief S1)" --as S | expect_code not_worker "a setup member creates a child"
 echo "review ok"
