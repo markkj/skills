@@ -98,7 +98,7 @@ Split your task only when a part is clearly separate and worth its own session. 
 
 The limits (3 levels below the Manager, 8 live members, 4 children per parent by default) come back as `limit_depth`, `limit_members`, `limit_children`. Do not work around them. Ask your parent or the Manager instead.
 
-A changed brief takes the child's approval back. Run `$AT task brief` again after you edit a child's brief, even in place, so the human sees the new work first.
+A changed brief takes the child's approval back. Run `$AT task brief` again after you edit a child's brief, even in place, so the human sees the new work first. When the change alters the child's scope or acceptance, not just its wording, also send `$AT send --to parent --type decision-proposed --task <your task> --body "..."` so the change reaches whoever owns that decision, up to the root Manager and the human.
 
 ## Messages
 

@@ -38,6 +38,7 @@ worker="$ROOT/skills/agent-tmux/worker-tmux/SKILL.md"
 for phrase in "child create" "task approve --task" "--as human" "--to parent" "task drop" "## Child Workers"; do
   grep -q -- "$phrase" "$worker" || fail "worker-tmux must cover: $phrase"
 done
+grep -q "scope or acceptance, not just its wording" "$worker" || fail "worker-tmux must send a child scope change up"
 grep -q "child-started" "$ROOT/skills/agent-tmux/manager-tmux/SKILL.md" || fail "manager-tmux must handle child-started"
 
 # Nested skills load only when the manifest names their folder.
