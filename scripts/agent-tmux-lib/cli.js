@@ -124,6 +124,7 @@ function main(argv) {
         changed: false,
         revision: s.revision,
         group: s.group.name,
+        runtime: require("./paths").runtime(group),
         tasks: tasks.filter((t) => args.all || !t.closed).map((t) => state.compactTask(s, t)),
         done: tasks.filter((t) => t.closed).length,
         members: Object.values(s.members).map(state.compactMember),

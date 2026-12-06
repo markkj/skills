@@ -9,6 +9,7 @@ CLI="$ROOT/scripts/agent-tmux"
 command -v tmux >/dev/null 2>&1 || { echo "skip: no tmux"; exit 0; }
 
 TMP=$(mktemp -d)
+export AGENT_TMUX_STATE_DIR="$TMP/state"
 export AGENT_TMUX_SOCKET="at-adopt-$$"
 ORIG=""
 cleanup() {
@@ -55,6 +56,7 @@ chmod +x "$AGENT_TMUX_CLAUDE"
 G="$TMP/proj/data/groups/g1"
 export AGENT_TMUX_GROUP="$G"
 "$CLI" init --project data --cwd "$TMP/work" >/dev/null
+R=$("$CLI" status | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).runtime))')
 
 SID=11111111-2222-3333-4444-555555555555
 # no transcript: there is no conversation to move
@@ -75,7 +77,7 @@ sleep 1.5
 tmux -L "$AGENT_TMUX_SOCKET" capture-pane -p -t "=agent-g1:=manager" | grep -q "Type /exit" || fail "window should say it is waiting"
 kill "$ORIG"; ORIG=""
 wait_for "grep -qx 'start resume $SID' '$TMP/logs/manager.log'" "resume after the original exits"
-node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1])).members.manager; if (m.session_id!==process.argv[2]||m.launch_id!==process.argv[2]) process.exit(1)' "$G/state.json" "$SID" || fail "manager should carry the adopted session id"
+node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1])).members.manager; if (m.session_id!==process.argv[2]||m.launch_id!==process.argv[2]) process.exit(1)' "$R/state.json" "$SID" || fail "manager should carry the adopted session id"
 
 # adopting again while that window is live changes nothing
 "$CLI" start --adopt-session "$SID" --wait-pid 1 --as human | field reused | grep -q manager || fail "second adopt should reuse the live window"

@@ -9,6 +9,7 @@ const state = require("./state");
 const checkpoint = require("./checkpoint");
 const tmux = require("./tmux");
 const messages = require("./messages");
+const paths = require("./paths");
 
 const BIN = messages.BIN;
 const PLUGIN_SETTINGS = '{"enabledPlugins":{"markkj-skills@markkj-skills":true}}';
@@ -198,14 +199,16 @@ function checkFiles(s) {
 // Restores state.json from the last copy that parsed. The broken file is
 // kept beside it so nothing is lost.
 function restoreState(group, dryRun) {
-  const f = path.join(group, "state.json");
+  const rt = paths.runtime(group);
+  paths.migrate(group);
+  const f = path.join(rt, "state.json");
   try {
     const s = readJson(f);
     if (s) return { restored: false };
   } catch (err) {
     if (!(err instanceof CliError)) throw err;
   }
-  const good = path.join(group, "checkpoint", "state.last-good.json");
+  const good = path.join(rt, "checkpoint", "state.last-good.json");
   let copy = null;
   try {
     copy = readJson(good);
@@ -214,7 +217,7 @@ function restoreState(group, dryRun) {
   }
   if (!copy) throw new CliError("no_good_state", "state.json is unreadable and there is no last good copy");
   if (dryRun) return { restored: false, would_restore: true, revision: copy.revision };
-  if (fs.existsSync(f)) fs.renameSync(f, path.join(group, `state.corrupt-${Date.now()}.json`));
+  if (fs.existsSync(f)) fs.renameSync(f, path.join(rt, `state.corrupt-${Date.now()}.json`));
   writeJson(f, copy);
   return { restored: true, revision: copy.revision };
 }
@@ -256,9 +259,9 @@ function reconcile(group, s, steps, dryRun) {
 function recover(group, actor, args) {
   const dryRun = Boolean(args["dry-run"]);
   if (!tmux.available()) throw new CliError("no_tmux", "tmux is not installed");
-  return withLock(group, () => {
+  return withLock(paths.runtime(group), () => {
     const restore = restoreState(group, dryRun);
-    const s = dryRun && restore.would_restore ? readJson(path.join(group, "checkpoint", "state.last-good.json")) : state.read(group);
+    const s = dryRun && restore.would_restore ? readJson(path.join(paths.runtime(group), "checkpoint", "state.last-good.json")) : state.read(group);
     if (!dryRun) state.requireManager(s, actor || "human");
     const { manifest } = checkpoint.load(group);
     const members = Object.values(s.members).filter((m) => wanted(s, m));
@@ -299,7 +302,7 @@ function start(group, actor, args) {
 // Opens one member, for dispatch. Reuses a live window and never opens a
 // second session for the same member.
 function open(group, actor, args) {
-  return withLock(group, () => {
+  return withLock(paths.runtime(group), () => {
     const s = state.read(group);
     state.requireManager(s, actor || "human");
     const member = s.members[args.id];

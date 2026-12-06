@@ -53,7 +53,9 @@ function later(group, delay) {
 
 function note(group, text) {
   try {
-    fs.appendFileSync(path.join(group, "hook-errors.log"), `${new Date().toISOString()} ${text}\n`);
+    const rt = require("./paths").runtime(group);
+    fs.mkdirSync(rt, { recursive: true });
+    fs.appendFileSync(path.join(rt, "hook-errors.log"), `${new Date().toISOString()} ${text}\n`);
   } catch {
     // Nowhere left to report; the turn goes on.
   }
