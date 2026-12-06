@@ -51,7 +51,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --session-id) sid=$2; shift 2 ;;
     --resume) sid=$2; mode=resume; shift 2 ;;
-    -n|--settings) shift 2 ;;
+    -n) shift 2 ;;
+    --settings) echo "settings $2" >> "$LOG"; shift 2 ;;
     *) prompt=$1; shift ;;
   esac
 done
@@ -88,6 +89,8 @@ R=$("$CLI" status | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",
 "$CLI" start --as human | field created | grep -q '"manager"' || fail "start should create the manager"
 "$CLI" open --id w1 --as human | field action | grep -qx new || fail "open w1"
 wait_for "grep -q 'prompt: Use the worker-tmux skill' '$TMP/logs/w1.log'" "w1 first prompt"
+# Plain claude keeps the plugin off, so every window must turn it on itself.
+grep -q 'settings {"enabledPlugins":{"markkj-skills@markkj-skills":true}}' "$TMP/logs/w1.log" || fail "worker window started without the markkj plugin on"
 wait_for "'$CLI' status | grep -q '\"id\":\"w1\",\"role\":\"worker\",\"session_state\":\"idle\"'" "w1 idle"
 "$CLI" open --id w1 --as human | field action | grep -qx reuse || fail "second open must reuse the window"
 [ "$(tmux -L "$AGENT_TMUX_SOCKET" list-windows -a | wc -l | tr -d ' ')" = 2 ] || fail "expected exactly 2 windows"

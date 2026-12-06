@@ -2,9 +2,10 @@
 # Install or update markkj-skills from this repo. Run it again after a pull
 # to pick up new skills.
 #
-#   ./scripts/install.sh                 plugin on in every session
-#   ./scripts/install.sh --per-session   plugin off by default; start a markkj
-#                                        session with claude-kj
+#   ./scripts/install.sh                 plugin off in plain claude; start a
+#                                        markkj session with claude-kj
+#   ./scripts/install.sh --global        plugin on in every session
+#   ./scripts/install.sh --per-session   same as the default (older name)
 #   ./scripts/install.sh --center        also link this repo's CLAUDE.md to
 #                                        ~/.claude/CLAUDE.md (optional)
 set -eu
@@ -12,16 +13,23 @@ set -eu
 REPO=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 CLAUDE=${CLAUDE_BIN:-claude}
 PLUGIN="markkj-skills@markkj-skills"
-PER_SESSION=false
+PER_SESSION=true
+GLOBAL=false
+ASKED_PER_SESSION=false
 CENTER=false
 
 for arg in "$@"; do
   case "$arg" in
-    --per-session) PER_SESSION=true ;;
+    --per-session) ASKED_PER_SESSION=true ;;
+    --global) GLOBAL=true; PER_SESSION=false ;;
     --center) CENTER=true ;;
-    *) echo "usage: $0 [--per-session] [--center]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--global | --per-session] [--center]" >&2; exit 2 ;;
   esac
 done
+if $GLOBAL && $ASKED_PER_SESSION; then
+  echo "error: --global and --per-session do not go together" >&2
+  exit 2
+fi
 
 # Checked before anything changes, so a refusal leaves the plugin as it was.
 # It never replaces a CLAUDE.md that is not already a link to this repo.
@@ -69,7 +77,9 @@ for marker in "$SKILLS_DIR"/*/.markkj-skills-installed; do
 done
 
 if $PER_SESSION; then
-  "$CLAUDE" plugin disable "$PLUGIN"
+  # --scope user: auto-detect could pick a project scope and leave the
+  # global true in ~/.claude/settings.json.
+  "$CLAUDE" plugin disable --scope user "$PLUGIN"
 
   if [ -n "${MARKKJ_SHELL_RC:-}" ]; then
     RC=$MARKKJ_SHELL_RC
@@ -99,6 +109,7 @@ if $PER_SESSION; then
   echo "markkj-skills is off by default. Run claude-kj for a markkj session."
   echo "Open a new shell or run: source $RC"
 else
+  "$CLAUDE" plugin enable --scope user "$PLUGIN"
   echo "markkj-skills is on in every Claude Code session."
 fi
 

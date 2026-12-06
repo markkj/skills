@@ -18,19 +18,21 @@ The plugin also tracks each task: a band above the prompt shows the task and cur
 
 Clone the repo, then run the one installer from it. Run it again after `git pull` to pick up new skills, then restart Claude Code or run `/reload-plugins`.
 
-### Per session (recommended)
+### Per session (default)
 
 ```sh
-./scripts/install.sh --per-session
+./scripts/install.sh
 source ~/.zshrc   # or open a new shell
 ```
 
-The plugin stays off until you start a session with `claude-kj`. A session cannot turn it on after it starts, so pick `claude-kj` when you open the session.
+The plugin stays off until you start a session with `claude-kj`. A session cannot turn it on after it starts, so pick `claude-kj` when you open the session. If an older install left the plugin on in every session, this run turns it off. `--per-session` still works and does the same thing.
+
+Windows opened by `/manager-tmux` turn the plugin on by themselves, so workers get the skills even though plain `claude` does not.
 
 ### On in every session
 
 ```sh
-./scripts/install.sh
+./scripts/install.sh --global
 ```
 
 ### Also link CLAUDE.md (optional)
@@ -39,14 +41,14 @@ Add `--center` to either command to link this repo's [`CLAUDE.md`](CLAUDE.md) to
 
 ### What the installer does
 
-| Step | Command it runs | Plain install | `--per-session` |
+| Step | Command it runs | Default | `--global` |
 |------|-----------------|:-------------:|:---------------:|
 | 0. Check `~/.claude/CLAUDE.md` (only with `--center`) | stops before any change if that file exists and is not a link to this repo | | |
 | 1. Add this repo as a plugin source | `claude plugin marketplace add ./`, or `marketplace update` when already added | ✓ | ✓ |
 | 2. Install or update the plugin | `claude plugin install markkj-skills@markkj-skills`, then `claude plugin update` | ✓ | ✓ |
 | 3. Remove old skill copies | deletes a folder in `~/.claude/skills` only when it holds the `.markkj-skills-installed` marker and its name is a skill in this repo; other marked folders are kept, listed once, and have the marker removed | ✓ | ✓ |
-| 4. Turn the plugin off by default | `claude plugin disable markkj-skills@markkj-skills` | | ✓ |
-| 5. Add the `claude-kj` alias | writes one block to `~/.zshrc` (or `~/.bashrc`) | | ✓ |
+| 4. Turn the plugin off or on in your user settings | default: `claude plugin disable --scope user markkj-skills@markkj-skills`; `--global`: `claude plugin enable --scope user …` | off | on |
+| 5. Add the `claude-kj` alias | writes one block to `~/.zshrc` (or `~/.bashrc`) | ✓ | |
 | 6. Link `CLAUDE.md` (only with `--center`) | `~/.claude/CLAUDE.md` -> this repo's `CLAUDE.md` | | |
 
 Step 3 is there because the old `link-skills.sh` copied skills into `~/.claude/skills`. Those copies loaded beside the plugin, so every skill showed up twice, even with the plugin off. Folders without the marker, such as skills from other packs, are left alone.
@@ -61,7 +63,7 @@ alias claude-kj='claude --settings '"'"'{"enabledPlugins":{"markkj-skills@markkj
 
 `--settings` turns the plugin on for that one session only. Your saved settings keep it off.
 
-After a per-session install:
+After a default install:
 
 | You type | You get |
 |----------|---------|
@@ -481,7 +483,7 @@ hooks/
 skills/<name>/SKILL.md # one folder per skill
 templates/             # shared templates the skills use
 scripts/
-  install.sh           # install or update the plugin; --per-session, --center
+  install.sh           # install or update the plugin; --global, --center
   agent-tmux           # state and tmux CLI for manager-tmux / worker-tmux
   resolve-project-path.sh
   test.sh              # run every test and validate the plugin
@@ -505,7 +507,7 @@ To release, bump `version` in [`.claude-plugin/plugin.json`](.claude-plugin/plug
 [`CLAUDE.md`](CLAUDE.md) holds personal thinking rules. It is not part of the plugin. To use it on your machine:
 
 ```sh
-./scripts/install.sh --per-session --center   # or without --per-session
+./scripts/install.sh --center   # add --global to keep the plugin on everywhere
 ```
 
 `--center` links it to `~/.claude/CLAUDE.md`. If you already have a `CLAUDE.md` that is not this repo's, the installer stops before it changes anything.

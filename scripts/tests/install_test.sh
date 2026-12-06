@@ -1,7 +1,8 @@
 #!/bin/sh
 # install.sh adds the marketplace and installs or updates the plugin, and
-# removes old copied skills it owns. --per-session turns the plugin off and
-# writes one claude-kj alias. --center links CLAUDE.md, never over a file
+# removes old copied skills it owns. By default it turns the plugin off and
+# writes one claude-kj alias; --global leaves it on in every session instead.
+# --per-session is the old name for the default. --center links CLAUDE.md, never over a file
 # that is not this repo's; without --center it leaves CLAUDE.md alone.
 set -eu
 
@@ -54,23 +55,32 @@ grep -q "plugin install markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "plug
 grep -q "plugin update markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "plugin not updated"
 [ -e "$CLAUDE_SKILLS_DIR/plan" ] && fail "old copied skill not removed"
 [ -f "$CLAUDE_SKILLS_DIR/impeccable/SKILL.md" ] || fail "removed a skill this pack does not own"
-grep -q "plugin disable" "$CLAUDE_LOG" && fail "plain install must not disable the plugin"
-grep -q "claude-kj" "$MARKKJ_SHELL_RC" && fail "plain install must not add the alias"
-[ -e "$CLAUDE_CENTER_FILE" ] && fail "plain install must not link CLAUDE.md"
-
-: > "$CLAUDE_LOG"
-STUB_MARKETPLACES="  ❯ markkj-skills" sh "$ROOT/scripts/install.sh" --per-session > /dev/null
-STUB_MARKETPLACES="  ❯ markkj-skills" sh "$ROOT/scripts/install.sh" --per-session > /dev/null
-grep -q "plugin marketplace update markkj-skills" "$CLAUDE_LOG" || fail "known marketplace not updated"
-grep -q "plugin disable markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "plugin not turned off by default"
+grep -q "plugin disable --scope user markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "plain install must turn the plugin off"
+grep -q "plugin enable" "$CLAUDE_LOG" && fail "plain install must not turn the plugin on"
 count=$(grep -c "^alias claude-kj=" "$MARKKJ_SHELL_RC")
-[ "$count" = "1" ] || fail "expected one claude-kj alias, got $count"
+[ "$count" = "1" ] || fail "expected one claude-kj alias after two runs, got $count"
 grep -q '^# mine$' "$MARKKJ_SHELL_RC" || fail "existing rc lines lost"
 grep -q 'enabledPlugins' "$MARKKJ_SHELL_RC" || fail "alias does not turn the plugin on"
+[ -e "$CLAUDE_CENTER_FILE" ] && fail "plain install must not link CLAUDE.md"
+
+# --per-session is the old name for the default and still works
+: > "$CLAUDE_LOG"
+STUB_MARKETPLACES="  ❯ markkj-skills" sh "$ROOT/scripts/install.sh" --per-session > /dev/null
+grep -q "plugin marketplace update markkj-skills" "$CLAUDE_LOG" || fail "known marketplace not updated"
+grep -q "plugin disable --scope user markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "--per-session did not turn the plugin off"
+
+# --global turns the plugin on everywhere and adds no alias
+: > "$CLAUDE_LOG"
+echo "# mine" > "$MARKKJ_SHELL_RC"
+sh "$ROOT/scripts/install.sh" --global > /dev/null
+grep -q "plugin enable --scope user markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "--global did not turn the plugin on"
+grep -q "plugin disable" "$CLAUDE_LOG" && fail "--global must not turn the plugin off"
+grep -q "claude-kj" "$MARKKJ_SHELL_RC" && fail "--global must not add the alias"
+if sh "$ROOT/scripts/install.sh" --global --per-session > /dev/null 2>&1; then fail "--global with --per-session accepted"; fi
 
 
 # --center links CLAUDE.md, and a second run keeps the link it made
-sh "$ROOT/scripts/install.sh" --per-session --center > /dev/null || fail "--center run failed"
+sh "$ROOT/scripts/install.sh" --center > /dev/null || fail "--center run failed"
 sh "$ROOT/scripts/install.sh" --center > /dev/null || fail "second --center run failed"
 [ "$(readlink "$CLAUDE_CENTER_FILE")" = "$ROOT/CLAUDE.md" ] || fail "CLAUDE.md not linked to this repo"
 
