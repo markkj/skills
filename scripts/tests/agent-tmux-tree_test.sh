@@ -122,3 +122,45 @@ at task retry --task TA11 --as A | expect_code not_owner "a grandparent retries"
 at task retry --task TA11 --as A1 | field task.approval | grep -qx null || fail "retry should clear the approval"
 at task update --task TA11 --status Running --as A11 | expect_code approval_required "a retried child needs a new approval"
 echo "slice2 ok"
+
+# --- results go to the direct parent
+at task approve --task TA11 --as human >/dev/null && at task update --task TA11 --status Running --as A11 >/dev/null || fail "restart A11"
+echo "handoff" > "$TMP/proj/data/h-A11.md"
+at task handoff --task TA11 --artifact "$TMP/proj/data/h-A11.md" --done --as A11 >/dev/null || fail "A11 hands off"
+at inbox --for A1 --as A1 | grep -q '"type":"task-done"' || fail "task-done should reach A1"
+at inbox --for manager --as manager | grep -q '"type":"task-done","task":"TA11"' && fail "the manager must not get A11's task-done"
+at task update --task TA11 --status Completed --as A | expect_code not_owner "a grandparent completes"
+at task update --task TA11 --status Completed --as A1 | field task.state | grep -qx Completed || fail "the direct parent completes"
+
+# a parent cannot finish before its children
+at child create --id A12 --task TA12 --parent-task TA1 --brief "$(brief A12)" --as A1 >/dev/null || fail "A1 creates A12"
+echo "handoff" > "$TMP/proj/data/h-A1.md"
+at task handoff --task TA1 --artifact "$TMP/proj/data/h-A1.md" --done --as A1 >/dev/null || fail "A1 hands off"
+at task update --task TA1 --status Completed --as A | expect_code children_open "A1 done with A12 open"
+at task drop --task TA12 --reason "not needed" --as A | expect_code not_owner "a grandparent drops"
+at task drop --task TA12 --reason "not needed" --as A1 | field dropped | grep -q TA12 || fail "A1 drops A12"
+at task update --task TA1 --status Completed --as A | field task.state | grep -qx Completed || fail "A completes A1 once its children are done or dropped"
+
+# drop takes the subtree, but never under a running task
+at child create --id B11 --task TB11 --parent-task TB1 --brief "$(brief B11)" --as B1 | expect_code parent_not_running "B1 not started yet"
+at task approve --task TB1 --as human >/dev/null && at task update --task TB1 --status Running --as B1 >/dev/null || fail "start B1"
+at child create --id B11 --task TB11 --parent-task TB1 --brief "$(brief B11)" --as B1 >/dev/null || fail "B1 creates B11"
+at task drop --task TB1 --reason x --as B | expect_code task_running "drop a running child"
+at task update --task TB1 --status Blocked --as B1 >/dev/null || fail "block B1"
+at task approve --task TB11 --as human >/dev/null && at task update --task TB11 --status Running --as B11 >/dev/null || fail "start B11"
+at task drop --task TB1 --reason x --as manager | expect_code descendant_running "drop over a running grandchild"
+at task update --task TB11 --status Blocked --as B11 >/dev/null || fail "block B11"
+out=$(at task drop --task TB1 --reason "replaced" --as B)
+printf '%s' "$out" | field dropped | grep -qx '\["TB11","TB1"\]' || fail "drop should take the subtree, deepest first: $out"
+at status --all | grep -q '"id":"TB1","worker":"B1","state":"Dropped"' || fail "TB1 should show Dropped"
+at status --all | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const t=JSON.parse(s).tasks.find(x=>x.id==="TB11");process.exit(t.parent_task==="TB1"&&t.drop_reason==="replaced"?0:1)})' || fail "a closed record keeps parent_task and the reason"
+at task get --task TX | field task.state | grep -qx Pending || fail "a task that depends on a dropped task stays Pending"
+
+# close by the parent, and nothing closes or retires over open work below
+at task close --task TA --as manager | expect_code descendants_open "close a task with open children"
+at member set --id A --session-state retired --as A | expect_code descendants_open "retire a member with open children"
+at task close --task TA11 --as A | expect_code not_owner "a grandparent closes"
+at task close --task TA11 --as A1 | field task.closed | grep -qx true || fail "A1 closes A11's task"
+mstate A11 >/dev/null
+at status | grep -q '"id":"A11","role":"worker","session_state":"retired"' || fail "closing A11's last task should retire A11"
+echo "slice3 ok"

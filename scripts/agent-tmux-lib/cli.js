@@ -39,6 +39,7 @@ const USAGE = `agent-tmux <command> [--group <path>] [--as <member>]
   task bind-ledger --task <id> --path <task-*.md>
   task update --task <id> --status <state> [--summary] [--expected-revision N]
   task retry --task <id>
+  task drop --task <id> --reason <text>  close a task as not done, with its open child tasks
   task approve --task <id> --as human   record that the human said yes to a child task, in the child's window
   task close --task <id>          archive a Completed task; retire its worker when it has no live task
   task brief --task <id> --artifact <file>
@@ -96,6 +97,8 @@ function main(argv) {
           return state.update(group, actor, args, after);
         case "retry":
           return state.retry(group, actor, args, after);
+        case "drop":
+          return require("./close").drop(group, actor, args, after);
         case "approve":
           return state.approve(group, actor, args, after);
         case "close":
@@ -108,7 +111,7 @@ function main(argv) {
           if (args.done && result.changed) {
             const s = state.read(group);
             require("./messages").send(group, actor, {
-              to: s.manager,
+              to: state.parentWorker(s, s.tasks[args.task]),
               type: "task-done",
               task: args.task,
               artifact: result.task.handoff,

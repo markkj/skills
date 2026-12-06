@@ -61,4 +61,15 @@ function close(group, actor, args, after) {
   return out;
 }
 
-module.exports = { close, retire, compactHint };
+function drop(group, actor, args, after) {
+  const r = state.drop(group, actor, args, after);
+  const out = { ...r };
+  if (r.changed) {
+    out.archived_messages = r.dropped.reduce((n, id) => n + archiveMessages(group, id), 0);
+    out.retired = r.workers_done.map((w) => retire(group, w));
+  }
+  out.compact_hint = compactHint(group);
+  return out;
+}
+
+module.exports = { close, drop, retire, compactHint };

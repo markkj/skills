@@ -19,6 +19,7 @@ const NEXT = {
   RecoveryPending: ["Ready", "Running", "WaitingForHuman", "Blocked", "Completed", "Failed"],
   Failed: [],
   Completed: [],
+  Dropped: [],
 };
 const STATES = Object.keys(NEXT);
 const SESSION_STATES = ["idle", "busy", "unavailable", "starting", "retired"];
@@ -265,6 +266,10 @@ function memberSet(group, actor, args, after) {
         changed = true;
       }
     }
+    if (args["session-state"] === "retired") {
+      const below = Object.values(state.tasks).filter((t) => t.worker === member.id).flatMap((t) => descendantTasks(state, t.id)).filter((t) => !t.closed);
+      if (below.length) throw new CliError("descendants_open", `${member.id} still has open child tasks: ${below.map((t) => t.id).join(", ")}`);
+    }
     if (args["session-state"] !== undefined) member.state_at = now();
     return { changed, member };
   }, after);
@@ -415,7 +420,9 @@ function update(group, actor, args, after) {
       throw new CliError("approval_required", `${task.id} needs a human approval first: the human says yes in ${task.worker}'s window, then task approve --as human`);
     }
     if (to === "Completed") {
-      if (!isManager(state, actor)) throw new CliError("manager_only", "only the manager marks a task Completed");
+      if (!isManager(state, actor) && !parentCompletes) throw new CliError("manager_only", "only the manager marks a task Completed");
+      const unfinished = childTasks(state, task.id).filter((c) => c.state !== "Completed" && c.state !== "Dropped").map((c) => c.id);
+      if (unfinished.length) throw new CliError("children_open", `child tasks not done: ${unfinished.join(", ")}`, { open: unfinished });
       if (!task.handoff || !fs.existsSync(task.handoff)) throw new CliError("no_handoff", "Completed needs a handoff on disk");
     }
     const summary = args.summary !== undefined ? String(args.summary).slice(0, 500) : task.summary;
@@ -527,10 +534,45 @@ function setPath(group, actor, args, field, after) {
 // archive/tasks/<id>.json. Live tasks that depend on it still see Completed.
 function close(group, actor, args, after) {
   return mutate(group, actor, args.key, (state) => {
-    requireManager(state, actor);
+    requireActor(state, actor);
     const task = taskOf(state, args.task);
+    requireDirect(state, actor, task);
     if (task.closed) return { changed: false, task };
+    const below = descendantTasks(state, task.id).filter((t) => !t.closed).map((t) => t.id);
+    if (below.length) throw new CliError("descendants_open", `close the child tasks first: ${below.join(", ")}`, { open: below });
     if (task.state !== "Completed") throw new CliError("not_completed", `close needs Completed; ${task.id} is ${task.state}`);
+    const slim = archiveTask(group, state, task, actor);
+    const others = Object.values(state.tasks).filter((t) => t.worker === task.worker && !t.closed);
+    return { changed: true, task: slim, worker_done: others.length === 0 };
+  }, after);
+}
+
+// Closes a task as not done. Its open subtree goes with it, deepest first,
+// so nothing is left waiting on a parent that will never finish.
+function drop(group, actor, args, after) {
+  return mutate(group, actor, args.key, (state) => {
+    requireActor(state, actor);
+    const task = taskOf(state, args.task);
+    requireDirect(state, actor, task);
+    if (task.closed || task.state === "Completed") throw new CliError("bad_transition", `${task.id} is ${task.closed ? "closed" : "Completed"}`);
+    if (task.state === "Running" && !isManager(state, actor)) throw new CliError("task_running", `${task.id} is Running; its worker must stop it first`);
+    const below = descendantTasks(state, task.id).filter((t) => !t.closed);
+    const running = below.filter((t) => t.state === "Running").map((t) => t.id);
+    if (running.length) throw new CliError("descendant_running", `still running below ${task.id}: ${running.join(", ")}`, { running });
+    const order = [...below].reverse().concat(task);
+    const reason = String(args.reason || "").slice(0, 500);
+    for (const t of order) {
+      t.state = "Dropped";
+      t.drop_reason = reason;
+      archiveTask(group, state, t, actor);
+    }
+    const workers = [...new Set(order.map((t) => t.worker))];
+    const done = workers.filter((w) => !Object.values(state.tasks).some((t) => t.worker === w && !t.closed));
+    return { changed: true, dropped: order.map((t) => t.id), workers_done: done };
+  }, after);
+}
+
+function archiveTask(group, state, task, actor) {
     const archive = path.join(paths.runtime(group), "archive", "tasks", `${task.id}.json`);
     writeJson(archive, { ...task, closed_at: now(), closed_by: actor });
     const slim = {
@@ -541,6 +583,9 @@ function close(group, actor, args, after) {
       summary: task.summary,
       handoff: task.handoff,
       ledger: task.ledger,
+      parent_task: task.parent_task || "",
+      approval: task.approval || null,
+      drop_reason: task.drop_reason || "",
       closed: true,
       closed_at: now(),
       archive,
@@ -549,9 +594,7 @@ function close(group, actor, args, after) {
       updated_by: actor,
     };
     state.tasks[task.id] = slim;
-    const others = Object.values(state.tasks).filter((t) => t.worker === task.worker && !t.closed);
-    return { changed: true, task: slim, worker_done: others.length === 0 };
-  }, after);
+    return slim;
 }
 
 function ledgerStatus(file) {
@@ -567,7 +610,7 @@ function ledgerStatus(file) {
 }
 
 function compactTask(state, task) {
-  if (task.closed) return { id: task.id, worker: task.worker, state: task.state, closed: true, summary: task.summary, handoff: task.handoff };
+  if (task.closed) return { id: task.id, worker: task.worker, state: task.state, closed: true, summary: task.summary, handoff: task.handoff, parent_task: task.parent_task || "", approval: task.approval || null, drop_reason: task.drop_reason || "" };
   return {
     id: task.id,
     worker: task.worker,
@@ -615,6 +658,7 @@ module.exports = {
   checkRoom,
   childCreate,
   approve,
+  drop,
   limitsSet,
   requireActor,
   requireManager,
