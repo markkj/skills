@@ -1,7 +1,8 @@
 #!/bin/sh
-# The installer adds the marketplace and installs the plugin. With
-# --per-session it also turns the plugin off and writes one claude-kj alias,
-# and a second run replaces the alias instead of adding another.
+# install.sh adds the marketplace and installs or updates the plugin, and
+# removes old copied skills it owns. --per-session turns the plugin off and
+# writes one claude-kj alias. --center links CLAUDE.md, never over a file
+# that is not this repo's; without --center it leaves CLAUDE.md alone.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
@@ -24,6 +25,7 @@ chmod +x "$TMP/claude"
 export CLAUDE_BIN="$TMP/claude"
 export CLAUDE_LOG="$TMP/log"
 export MARKKJ_SHELL_RC="$TMP/zshrc"
+export CLAUDE_CENTER_FILE="$TMP/claude-home/CLAUDE.md"
 echo "# mine" > "$MARKKJ_SHELL_RC"
 
 # Old link-skills.sh copies load beside the plugin's skills, so the installer
@@ -37,11 +39,11 @@ echo "# other" > "$CLAUDE_SKILLS_DIR/impeccable/SKILL.md"
 cp -R "$CLAUDE_SKILLS_DIR/plan" "$CLAUDE_SKILLS_DIR/my-plan"
 echo "# mine" > "$CLAUDE_SKILLS_DIR/my-plan/SKILL.md"
 
-out=$(sh "$ROOT/scripts/install-claude-plugin.sh")
+out=$(sh "$ROOT/scripts/install.sh")
 [ -f "$CLAUDE_SKILLS_DIR/my-plan/SKILL.md" ] || fail "removed a copied skill this pack does not ship"
 echo "$out" | grep -q "kept $CLAUDE_SKILLS_DIR/my-plan" || fail "kept copy not reported: $out"
 [ -e "$CLAUDE_SKILLS_DIR/my-plan/.markkj-skills-installed" ] && fail "marker left on a kept skill"
-out=$(sh "$ROOT/scripts/install-claude-plugin.sh")
+out=$(sh "$ROOT/scripts/install.sh")
 echo "$out" | grep -q "my-plan" && fail "second run still reports the kept skill: $out"
 [ -f "$CLAUDE_SKILLS_DIR/my-plan/SKILL.md" ] || fail "second run removed the kept skill"
 grep -q "plugin marketplace add $ROOT/" "$CLAUDE_LOG" || fail "marketplace not added: $(cat "$CLAUDE_LOG")"
@@ -51,15 +53,35 @@ grep -q "plugin update markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "plugi
 [ -f "$CLAUDE_SKILLS_DIR/impeccable/SKILL.md" ] || fail "removed a skill this pack does not own"
 grep -q "plugin disable" "$CLAUDE_LOG" && fail "plain install must not disable the plugin"
 grep -q "claude-kj" "$MARKKJ_SHELL_RC" && fail "plain install must not add the alias"
+[ -e "$CLAUDE_CENTER_FILE" ] && fail "plain install must not link CLAUDE.md"
 
 : > "$CLAUDE_LOG"
-STUB_MARKETPLACES="  ❯ markkj-skills" sh "$ROOT/scripts/install-claude-plugin.sh" --per-session > /dev/null
-STUB_MARKETPLACES="  ❯ markkj-skills" sh "$ROOT/scripts/install-claude-plugin.sh" --per-session > /dev/null
+STUB_MARKETPLACES="  ❯ markkj-skills" sh "$ROOT/scripts/install.sh" --per-session > /dev/null
+STUB_MARKETPLACES="  ❯ markkj-skills" sh "$ROOT/scripts/install.sh" --per-session > /dev/null
 grep -q "plugin marketplace update markkj-skills" "$CLAUDE_LOG" || fail "known marketplace not updated"
 grep -q "plugin disable markkj-skills@markkj-skills" "$CLAUDE_LOG" || fail "plugin not turned off by default"
 count=$(grep -c "^alias claude-kj=" "$MARKKJ_SHELL_RC")
 [ "$count" = "1" ] || fail "expected one claude-kj alias, got $count"
 grep -q '^# mine$' "$MARKKJ_SHELL_RC" || fail "existing rc lines lost"
 grep -q 'enabledPlugins' "$MARKKJ_SHELL_RC" || fail "alias does not turn the plugin on"
+
+
+# --center links CLAUDE.md, and a second run keeps the link it made
+sh "$ROOT/scripts/install.sh" --per-session --center > /dev/null || fail "--center run failed"
+sh "$ROOT/scripts/install.sh" --center > /dev/null || fail "second --center run failed"
+[ "$(readlink "$CLAUDE_CENTER_FILE")" = "$ROOT/CLAUDE.md" ] || fail "CLAUDE.md not linked to this repo"
+
+# a CLAUDE.md that is not this repo's: refuse before changing anything
+rm "$CLAUDE_CENTER_FILE"
+echo "# mine" > "$CLAUDE_CENTER_FILE"
+: > "$CLAUDE_LOG"
+if sh "$ROOT/scripts/install.sh" --center > /dev/null 2>&1; then
+  fail "replaced a CLAUDE.md it does not own"
+fi
+grep -q '^# mine$' "$CLAUDE_CENTER_FILE" || fail "own CLAUDE.md was changed"
+[ -s "$CLAUDE_LOG" ] && fail "plugin was touched before the CLAUDE.md check failed"
+
+# an unknown flag is refused
+if sh "$ROOT/scripts/install.sh" --nope > /dev/null 2>&1; then fail "unknown flag accepted"; fi
 
 echo "ok"
