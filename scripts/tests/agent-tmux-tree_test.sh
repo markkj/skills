@@ -89,6 +89,36 @@ wait
 ok=$(cat "$TMP/r1" "$TMP/r2" | grep -c '"ok":true' || true)
 [ "$ok" = 1 ] || fail "exactly one of two racing creates for the last slot should pass, got $ok"
 cat "$TMP/r1" "$TMP/r2" | grep -q '"code":"limit_members"' || fail "the other should be limit_members"
-at limits set --members 8 --depth 1 --as manager >/dev/null
-# depth 1: A is at depth 1, so A's children would be at depth 2... A1 already exists; A1 cannot go deeper
+at limits set --members 12 --as manager >/dev/null
 echo "slice1 ok"
+
+# --- approval: a child task runs only after a recorded human approval
+at task update --task TA1 --status WaitingForHuman --as A1 >/dev/null || fail "a child may go Ready -> WaitingForHuman"
+at task update --task TA1 --status Running --as A1 | expect_code approval_required "child runs before approval"
+at task update --task TA1 --status Running --as A | expect_code not_owner "the parent starts its child"
+at task update --task TA1 --status Running --as manager | expect_code approval_required "the manager starts a child before approval"
+for who in A1 A manager system; do at task approve --task TA1 --as $who | expect_code human_only "approve as $who"; done
+at task approve --task TA --as human | expect_code not_child_task "approve a top-level task"
+at task approve --task TA1 --as human | field task.approval.by | grep -qx human || fail "approve as human"
+at task approve --task TA1 --as human | field changed | grep -qx false || fail "a second approve changes nothing"
+at task update --task TA1 --status Running --as A1 | field task.state | grep -qx Running || fail "A1 runs after approval"
+
+# a new brief takes the approval away and sends the child back to the human
+at task brief --task TA1 --artifact "$G/workers/A1-brief.md" --as B | expect_code not_owner "another branch briefs A1"
+out=$(at task brief --task TA1 --artifact "$G/workers/A1-brief.md" --as A)
+printf '%s' "$out" | field task.approval | grep -qx null || fail "a re-brief should clear the approval: $out"
+printf '%s' "$out" | field task.state | grep -qx WaitingForHuman || fail "a re-brief should stop a running child"
+at task approve --task TA1 --as human >/dev/null && at task update --task TA1 --status Running --as A1 >/dev/null || fail "re-approve A1"
+
+# depth: Manager -> A -> A1 -> A11 is 3 levels, one more is refused
+at child create --id A11 --task TA11 --parent-task TA1 --brief "$(brief A11)" --as A1 >/dev/null || fail "A1 creates A11"
+at task approve --task TA11 --as human >/dev/null && at task update --task TA11 --status Running --as A11 >/dev/null || fail "start A11"
+at child create --id A111 --task TA111 --parent-task TA11 --brief "$(brief A111)" --as A11 | expect_code limit_depth "a 4th level"
+mstate A11 | grep -q '"depth":3' || fail "A11 should be at depth 3"
+
+# retry by the direct parent clears the approval
+at task update --task TA11 --status Failed --as A11 >/dev/null || fail "A11 fails"
+at task retry --task TA11 --as A | expect_code not_owner "a grandparent retries"
+at task retry --task TA11 --as A1 | field task.approval | grep -qx null || fail "retry should clear the approval"
+at task update --task TA11 --status Running --as A11 | expect_code approval_required "a retried child needs a new approval"
+echo "slice2 ok"

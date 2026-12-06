@@ -12,7 +12,7 @@ const KEEP_KEYS = 500;
 // task-*.md ledger and is read, never copied, by status.
 const NEXT = {
   Pending: ["Ready", "Blocked"],
-  Ready: ["Running", "Pending", "Blocked"],
+  Ready: ["Running", "Pending", "Blocked", "WaitingForHuman"],
   Running: ["Running", "WaitingForHuman", "Blocked", "Completed", "Failed"],
   WaitingForHuman: ["Ready", "Running", "Blocked", "Failed"],
   Blocked: ["Ready", "Pending", "Failed"],
@@ -397,7 +397,8 @@ function update(group, actor, args, after) {
   return mutate(group, actor, args.key, (state) => {
     requireActor(state, actor);
     const task = taskOf(state, args.task);
-    if (actor !== task.worker && !isManager(state, actor)) throw new CliError("not_owner", `${actor} does not own ${task.id}`);
+    const parentCompletes = isDirectParent(state, actor, task) && args.status === "Completed";
+    if (actor !== task.worker && !isManager(state, actor) && !parentCompletes) throw new CliError("not_owner", `${actor} does not own ${task.id}`);
     if (args["expected-revision"] !== undefined && Number(args["expected-revision"]) !== task.revision) {
       throw new CliError("stale_revision", `task ${task.id} is at revision ${task.revision}`, { revision: task.revision });
     }
@@ -409,6 +410,9 @@ function update(group, actor, args, after) {
     }
     if (to !== task.state && !NEXT[task.state].includes(to)) {
       throw new CliError("bad_transition", `${task.state} -> ${to} is not allowed`);
+    }
+    if (to === "Running" && task.state !== "Running" && task.parent_task && !task.approval) {
+      throw new CliError("approval_required", `${task.id} needs a human approval first: the human says yes in ${task.worker}'s window, then task approve --as human`);
     }
     if (to === "Completed") {
       if (!isManager(state, actor)) throw new CliError("manager_only", "only the manager marks a task Completed");
@@ -426,13 +430,39 @@ function update(group, actor, args, after) {
 
 function retry(group, actor, args, after) {
   return mutate(group, actor, args.key, (state) => {
-    requireManager(state, actor);
+    requireActor(state, actor);
     const task = taskOf(state, args.task);
+    requireDirect(state, actor, task);
     if (!["Failed", "Blocked", "RecoveryPending"].includes(task.state)) {
       throw new CliError("bad_transition", `retry works on Failed, Blocked or RecoveryPending, not ${task.state}`);
     }
     task.state = openDeps(state, task).length ? "Pending" : "Ready";
     task.done_claimed = false;
+    if (task.parent_task) task.approval = null;
+    touch(task, actor);
+    return { changed: true, task };
+  }, after);
+}
+
+// Top-level tasks keep the old manager_only answer; a child task names the owner.
+function requireDirect(state, actor, task) {
+  if (canDirect(state, actor, task)) return;
+  if (!task.parent_task) throw new CliError("manager_only", `${actor} is not the manager`);
+  throw new CliError("not_owner", `only ${parentWorker(state, task)} or the manager directs ${task.id}`);
+}
+
+const APPROVABLE = ["Pending", "Ready", "WaitingForHuman", "RecoveryPending"];
+
+// The record guards against mistakes and shows who approved; it cannot prove
+// a person typed it, the same as every human gate.
+function approve(group, actor, args, after) {
+  return mutate(group, actor, args.key, (state) => {
+    if (actor !== "human") throw new CliError("human_only", "only a human approves a child task: run task approve --as human after the human says yes");
+    const task = taskOf(state, args.task);
+    if (!task.parent_task) throw new CliError("not_child_task", `${task.id} is a top-level task; the manager asks the human for it`);
+    if (task.closed || !APPROVABLE.includes(task.state)) throw new CliError("bad_transition", `${task.id} is ${task.state}`);
+    if (task.approval) return { changed: false, task };
+    task.approval = { by: actor, at: now() };
     touch(task, actor);
     return { changed: true, task };
   }, after);
@@ -458,8 +488,14 @@ function setPath(group, actor, args, field, after) {
   return mutate(group, actor, args.key, (state) => {
     requireActor(state, actor);
     const task = taskOf(state, args.task);
-    const owner = field === "brief" ? isManager(state, actor) : actor === task.worker || isManager(state, actor);
-    if (!owner) throw new CliError("not_owner", `${actor} cannot set the ${field} of ${task.id}`);
+    if (field === "brief") {
+      if (!canDirect(state, actor, task)) {
+        if (!task.parent_task) throw new CliError("not_owner", `${actor} cannot set the ${field} of ${task.id}`);
+        throw new CliError("not_owner", `only ${parentWorker(state, task)} or the manager briefs ${task.id}`);
+      }
+    } else if (actor !== task.worker && !isManager(state, actor)) {
+      throw new CliError("not_owner", `${actor} cannot set the ${field} of ${task.id}`);
+    }
     const file = args.artifact ? path.resolve(args.artifact) : "";
     // A handoff may be a task's own file, such as a tool manifest next to its
     // task-*.md, so it may sit anywhere in the group's project folder
@@ -472,8 +508,15 @@ function setPath(group, actor, args, field, after) {
     }
     if (!fs.existsSync(file)) throw new CliError("missing_file", `${file} does not exist`);
     const done = field === "handoff" && Boolean(args.done);
-    if (task[field] === file && task.done_claimed === done) return { changed: false, task };
+    // A brief may be edited in place, so any brief call on an approved child
+    // takes the approval back: the human must see the new work first.
+    const rebrief = field === "brief" && task.parent_task && task.approval;
+    if (task[field] === file && task.done_claimed === done && !rebrief) return { changed: false, task };
     task[field] = file;
+    if (rebrief) {
+      task.approval = null;
+      if (task.state === "Running") task.state = "WaitingForHuman";
+    }
     if (field === "handoff") task.done_claimed = done;
     touch(task, actor);
     return { changed: true, task };
@@ -571,6 +614,7 @@ module.exports = {
   limitsOf,
   checkRoom,
   childCreate,
+  approve,
   limitsSet,
   requireActor,
   requireManager,
