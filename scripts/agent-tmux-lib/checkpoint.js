@@ -3,25 +3,26 @@
 const fs = require("fs");
 const path = require("path");
 const { writeJson, readJson, now } = require("./store");
+const paths = require("./paths");
 
 const MANIFEST_SCHEMA = 1;
 
 function dir(group) {
-  return path.join(group, "checkpoint");
+  return path.join(paths.runtime(group), "checkpoint");
 }
 
 function pendingMessages(group) {
   const out = [];
   let names = [];
   try {
-    names = fs.readdirSync(path.join(group, "messages"));
+    names = fs.readdirSync(path.join(paths.runtime(group), "messages"));
   } catch {
     return out;
   }
   for (const name of names) {
     if (!name.endsWith(".json")) continue;
     try {
-      const m = JSON.parse(fs.readFileSync(path.join(group, "messages", name), "utf8"));
+      const m = JSON.parse(fs.readFileSync(path.join(paths.runtime(group), "messages", name), "utf8"));
       if (m.status !== "acknowledged") out.push({ id: m.id, to: m.to, type: m.type, task: m.task, status: m.status });
     } catch {
       out.push({ id: name.replace(/\.json$/, ""), status: "unreadable" });

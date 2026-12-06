@@ -112,7 +112,7 @@ Run several related tasks at once. One Manager session keeps track, and each Wor
 
 ### How to use it
 
-1. Start tmux, then `claude-kj`, then `/manager-tmux`. Give it a project name and a group name. It opens the Manager in a tmux session called `agent-<group>`. Switch to it.
+1. Run `claude-kj`, then `/manager-tmux`. Give it a project name and a group name. It opens a tmux session called `agent-<group>` whose Manager window takes over this same conversation. Type `/exit`, then `tmux attach -t agent-<group>` (or `tmux switch-client -t agent-<group>` inside tmux). The conversation carries on there.
 2. Add tickets in plain words, with skills if you want them: "add DATA-123, use workflow-high, investigate only".
 3. Approve the split, then say `dispatch`. Each Worker opens in its own window. In a new folder, answer Claude Code's trust question there first.
 4. Switch to a Worker window to talk with it directly. It tells the Manager what changed. Then go back to the Manager and say `status`.
@@ -133,30 +133,35 @@ It reopens the lost windows, resumes each saved Claude Code session with `--resu
 | You are looking at it | A tmux notice shows, and the message is added to your next prompt there. Nothing is typed over your input. |
 | Busy, has typed text, or anything is unclear | Queued. It goes out after the next turn ends, at the next prompt, or when you switch windows. |
 
-Messages are saved before they are delivered, and they count as done only when the recipient acks them. A repeated send with the same key is ignored.
+Messages are saved before they are delivered, and they count as done only when the recipient acks them. An acked message leaves the inbox at once, so the inbox holds only what still needs action. A repeated send with the same key is ignored.
 
 ### When a task is done
 
 After you approve `Completed`, the Manager runs `agent-tmux task close`. That shrinks what the group carries without touching live tasks:
 
 - The task becomes one line in the state. Its full record moves to `archive/tasks/<id>.json`, and `status` lists only live tasks.
-- Acked messages about it move to `messages/archive/`.
 - Decisions only that task used move from `group.md` to `archive/decisions.md`.
 - A Worker with no live task left has its window closed. Its session is kept, so it can be resumed later.
 - The Manager gives you a `/compact` line that keeps the live tasks. Run it in the Manager window when you choose.
 
 ### Files
 
-Group files live in `$PROJECT_PATH/<PROJECT_NAME>/groups/<group>/`:
+A group lives in two places. Only what a person reads goes in the Project Path, which may be synced. Runtime data stays local and is never synced:
 
 ```text
-state.json          live tasks in full, closed tasks as one line (written only by agent-tmux)
-messages/           one file per live message; archive/ holds acked ones for closed tasks
-archive/            full records of closed tasks, and decisions they alone used
-checkpoint/         recovery manifest and the last good state
-workers/            briefs and handoffs
-group.md            goal, scope, confirmed shared decisions
+$PROJECT_PATH/<PROJECT_NAME>/groups/<group>/          synced with your notes
+  group.md            goal, scope, confirmed shared decisions
+  workers/            briefs and handoffs
+  archive/decisions.md
+
+~/.claude/markkj/agent-tmux/groups/<project>-<group>-<hash>/   local only
+  state.json          live tasks in full, closed tasks as one line
+  messages/           messages still waiting; archive/ keeps acked ones 7 days
+  checkpoint/         recovery manifest and the last good state
+  archive/tasks/      full records of closed tasks
 ```
+
+`agent-tmux status` prints the local folder as `runtime`. Set `AGENT_TMUX_STATE_DIR` to move it. See [`skills/manager-tmux/README.md`](skills/manager-tmux/README.md) for the full architecture.
 
 Each task's own `task-*.md` stays where it always was and stays the record of its lifecycle. The templates are [`templates/worker-brief.md`](templates/worker-brief.md) and [`templates/worker-handoff.md`](templates/worker-handoff.md).
 

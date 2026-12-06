@@ -10,6 +10,7 @@ CLI="$ROOT/scripts/agent-tmux"
 command -v tmux >/dev/null 2>&1 || { echo "skip: no tmux"; exit 0; }
 
 TMP=$(mktemp -d)
+export AGENT_TMUX_STATE_DIR="$TMP/state"
 export AGENT_TMUX_SOCKET="at-test-$$"
 cleanup() {
   tmux -L "$AGENT_TMUX_SOCKET" kill-server 2>/dev/null || true
@@ -20,7 +21,7 @@ trap cleanup EXIT
 fail() {
   echo "fail: $1" >&2
   for f in "$TMP"/logs/*.log; do [ -f "$f" ] && { echo "--- $f" >&2; cat "$f" >&2; }; done
-  [ -f "$G/hook-errors.log" ] && { echo "--- hook errors" >&2; cat "$G/hook-errors.log" >&2; }
+  [ -f "$R/hook-errors.log" ] && { echo "--- hook errors" >&2; cat "$R/hook-errors.log" >&2; }
   exit 1
 }
 
@@ -78,6 +79,7 @@ chmod +x "$AGENT_TMUX_CLAUDE"
 G="$TMP/proj/data/groups/g1"
 export AGENT_TMUX_GROUP="$G"
 "$CLI" init --project data --cwd "$TMP/work" >/dev/null || fail "init"
+R=$("$CLI" status | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).runtime))')
 "$CLI" member add --id w1 --cwd "$TMP/work" --as human >/dev/null
 "$CLI" member add --id w2 --cwd "$TMP/work" --as human >/dev/null
 "$CLI" task register --task A --worker w1 --as human >/dev/null
@@ -107,7 +109,7 @@ grep -q "prompt: \[agent-tmux\] 1 new message" "$TMP/logs/w1.log" || fail "point
 wait_for "'$CLI' status | grep -q '\"id\":\"w1\",\"role\":\"worker\",\"session_state\":\"idle\"'" "w1 idle again"
 "$CLI" send --to w1 --type note --body "once" --key k1 --as manager >/dev/null
 "$CLI" send --to w1 --type note --body "once" --key k1 --as manager | field changed | grep -qx false || fail "repeat key should not create a message"
-[ "$(grep -l '"body": "once"' "$G"/messages/*.json | wc -l | tr -d ' ')" = 1 ] || fail "duplicate message file"
+[ "$(grep -l '"body": "once"' "$R"/messages/*.json | wc -l | tr -d ' ')" = 1 ] || fail "duplicate message file"
 
 # busy pane: queued, then taken at the next prompt boundary
 wait_for "'$CLI' status | grep -q '\"id\":\"w1\",\"role\":\"worker\",\"session_state\":\"idle\"'" "w1 idle before busy test"
@@ -118,7 +120,7 @@ echo "$ctx" | grep -q "while busy" || fail "prompt hook should add the queued me
 "$CLI" member set --id w1 --session-state idle --as w1 >/dev/null
 
 # typed but unsent text: never typed over
-pane=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).members.w1.pane_id)' "$G/state.json")
+pane=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).members.w1.pane_id)' "$R/state.json")
 tmux -L "$AGENT_TMUX_SOCKET" send-keys -t "$pane" -l "human draft"
 sleep 0.3
 "$CLI" send --to w1 --type note --body "after draft" --as manager | field delivery.reason | grep -qx input_not_empty || fail "typed input must queue"
@@ -132,7 +134,7 @@ sleep 0.3
 
 # a message left half-sent is reported, not replayed
 "$CLI" send --to w2 --type note --body "half sent" --key hs --as manager >/dev/null
-hs=$(grep -l '"body": "half sent"' "$G"/messages/*.json | head -1)
+hs=$(grep -l '"body": "half sent"' "$R"/messages/*.json | head -1)
 node -e 'const f=process.argv[1];const m=JSON.parse(require("fs").readFileSync(f));m.status="sending";require("fs").writeFileSync(f,JSON.stringify(m))' "$hs"
 
 # tmux server lost: start resumes saved sessions and marks Running work
@@ -160,9 +162,9 @@ field created < "$TMP/rec2.json" | grep -qx '\[\]' || fail "second start created
 [ "$(tmux -L "$AGENT_TMUX_SOCKET" list-windows -a | wc -l | tr -d ' ')" = 2 ] || fail "duplicate windows after second start"
 
 # a corrupt state file is restored from the last good copy and kept aside
-echo '{torn' > "$G/state.json"
+echo '{torn' > "$R/state.json"
 "$CLI" recover --as human | field state_restored | grep -qx true || fail "state should be restored"
-ls "$G"/state.corrupt-*.json >/dev/null 2>&1 || fail "corrupt state was not kept"
+ls "$R"/state.corrupt-*.json >/dev/null 2>&1 || fail "corrupt state was not kept"
 "$CLI" task get --task A | field task.id | grep -qx A || fail "restored state lacks task A"
 
 # closing a worker's last task closes its window but keeps its session
@@ -175,7 +177,7 @@ out=$("$CLI" task close --task A --as human)
 echo "$out" | field retired.window | grep -qx closed || fail "w1 window should close: $out"
 tmux -L "$AGENT_TMUX_SOCKET" list-windows -a -F '#{window_name}' | grep -qx w1 && fail "w1 window still open"
 "$CLI" status | grep -q '"id":"w1","role":"worker","session_state":"retired"' || fail "w1 should be retired"
-sid=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).members.w1.session_id)' "$G/state.json")
+sid=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).members.w1.session_id)' "$R/state.json")
 [ -n "$sid" ] || fail "retired w1 lost its session id"
 "$CLI" start --as human | field resumed | grep -q w1 && fail "start must not reopen a retired worker"
 "$CLI" open --id w1 --as human | field action | grep -qx resume || fail "open should resume a retired worker"

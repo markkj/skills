@@ -45,6 +45,8 @@ const USAGE = `agent-tmux <command> [--group <path>] [--as <member>]
   task get --task <id>
   status [--compact] [--all]      closed tasks are hidden unless --all
   start [--no-open]               open or recover the group's tmux windows
+  start --adopt-session <id> [--wait-pid <pid>]
+                                  move a running Claude conversation into the Manager window
   open --id <member>              open one member's window
   recover [--dry-run]
   checkpoint [--clean]
@@ -122,6 +124,7 @@ function main(argv) {
         changed: false,
         revision: s.revision,
         group: s.group.name,
+        runtime: require("./paths").runtime(group),
         tasks: tasks.filter((t) => args.all || !t.closed).map((t) => state.compactTask(s, t)),
         done: tasks.filter((t) => t.closed).length,
         members: Object.values(s.members).map(state.compactMember),

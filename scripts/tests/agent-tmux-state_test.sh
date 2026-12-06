@@ -7,6 +7,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 CLI="$ROOT/scripts/agent-tmux"
 TMP=$(mktemp -d)
+export AGENT_TMUX_STATE_DIR="$TMP/state"
 trap 'rm -rf "$TMP"' EXIT
 
 fail() {
@@ -24,7 +25,11 @@ code_of() { field error.code; }
 
 # init is idempotent
 at init --project data >/dev/null || fail "init failed"
-[ -f "$G/state.json" ] || fail "state.json missing"
+R=$("$CLI" status | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).runtime))')
+[ -f "$R/state.json" ] || fail "state.json missing"
+case "$R" in "$TMP/state/"*) ;; *) fail "runtime folder should sit under AGENT_TMUX_STATE_DIR: $R" ;; esac
+for x in state.json messages checkpoint .lock; do [ -e "$G/$x" ] && fail "runtime file $x must not be in the Project Path"; done
+[ -d "$G/workers" ] || fail "workers folder should stay in the Project Path"
 at init --project data | field changed | grep -qx false || fail "second init should not change state"
 
 at member add --id w1 --role worker --cwd "$TMP" --as manager >/dev/null || fail "member add w1"
@@ -95,22 +100,42 @@ at task retry --task B --as manager | field task.state | grep -qx Ready || fail 
 # close: only Completed tasks, archived in full, slim in state, hidden from status
 at task close --task B --as manager | code_of | grep -qx not_completed || fail "close needs Completed"
 at task close --task A --as w1 | code_of | grep -qx manager_only || fail "only the manager closes"
-mkdir -p "$G/messages"
-printf '{"id":"mA1","to":"w1","task":"A","type":"note","status":"acknowledged","body":"x","artifact":""}\n' > "$G/messages/mA1.json"
-printf '{"id":"mA2","to":"w1","task":"A","type":"note","status":"pending","body":"y","artifact":""}\n' > "$G/messages/mA2.json"
+mkdir -p "$R/messages"
+printf '{"id":"mA1","to":"w1","task":"A","type":"note","status":"acknowledged","body":"x","artifact":""}\n' > "$R/messages/mA1.json"
+printf '{"id":"mA2","to":"w1","task":"A","type":"note","status":"pending","body":"y","artifact":""}\n' > "$R/messages/mA2.json"
 out=$(at task close --task A --as manager)
 echo "$out" | field task.closed | grep -qx true || fail "close A: $out"
 echo "$out" | field compact_hint | grep -q "/compact" || fail "close should suggest /compact"
-[ -f "$G/archive/tasks/A.json" ] || fail "full task A was not archived"
-grep -q '"execution"' "$G/archive/tasks/A.json" || fail "archive should hold the full record"
-node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1])).tasks.A; if (t.execution||t.depends_on) process.exit(1)' "$G/state.json" || fail "state should keep only a slim A"
-[ -f "$G/messages/archive/mA1.json" ] || fail "acked message for A should be archived"
-[ -f "$G/messages/mA2.json" ] || fail "unacked message must stay"
+[ -f "$R/archive/tasks/A.json" ] || fail "full task A was not archived"
+grep -q '"execution"' "$R/archive/tasks/A.json" || fail "archive should hold the full record"
+node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1])).tasks.A; if (t.execution||t.depends_on) process.exit(1)' "$R/state.json" || fail "state should keep only a slim A"
+[ -f "$R/messages/archive/mA1.json" ] || fail "acked message for A should be archived"
+[ -f "$R/messages/mA2.json" ] || fail "unacked message must stay"
 at status --compact | field tasks | grep -q '"id":"A"' && fail "closed A should be hidden from compact status"
 at status --compact | field done | grep -qx 1 || fail "status should count closed tasks"
 at status --compact --all | field tasks | grep -q '"id":"A"' || fail "--all should show closed A"
 at task close --task A --as manager | field changed | grep -qx false || fail "second close should change nothing"
 at task register --task D --worker w2 --depends-on A --as manager | field task.state | grep -qx Ready || fail "closed A still counts as Completed for deps"
+
+# a handled message leaves the live folder at once; the archive keeps its key
+at member add --id w9 --cwd "$TMP" --as manager >/dev/null
+at send --to w9 --type note --body "first" --key once-9 --as manager >/dev/null
+mid=$(at inbox --for w9 | field messages | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[0].id))')
+at ack --message-id "$mid" --as w9 | field message.status | grep -qx acknowledged || fail "ack"
+[ -f "$R/messages/$mid.json" ] && fail "acked message should leave the live folder"
+[ -f "$R/messages/archive/$mid.json" ] || fail "acked message should be in the archive"
+at inbox --for w9 | field messages | grep -qx '\[\]' || fail "inbox should be empty after ack"
+at send --to w9 --type note --body "first" --key once-9 --as manager | field changed | grep -qx false || fail "a retried key after ack must not send again"
+at ack --message-id "$mid" --as w9 | field changed | grep -qx false || fail "second ack should change nothing"
+
+# archived messages older than the retention window are deleted
+echo '{}' > "$R/messages/archive/old.json"
+touch -t 202001010000 "$R/messages/archive/old.json"
+at send --to w9 --type note --body "second" --as manager >/dev/null
+mid2=$(at inbox --for w9 | field messages | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[0].id))')
+at ack --message-id "$mid2" --as w9 >/dev/null
+[ -f "$R/messages/archive/old.json" ] && fail "old archived message should be pruned"
+[ -f "$R/messages/archive/$mid.json" ] || fail "recent archived message must stay"
 
 # parallel writers: 20 updates of the session state, none lost
 i=0
@@ -123,10 +148,20 @@ n=$(at status --compact | field tasks | node -e 'let s="";process.stdin.on("data
 [ "$n" = 20 ] || fail "parallel registers lost updates: $n of 20"
 
 # a broken state file is reported, not overwritten
-cp "$G/state.json" "$TMP/good.json"
-echo '{broken' > "$G/state.json"
+cp "$R/state.json" "$TMP/good.json"
+echo '{broken' > "$R/state.json"
 at task get --task A | code_of | grep -qx corrupt_state || fail "corrupt state should be reported"
-grep -q '{broken' "$G/state.json" || fail "corrupt state was overwritten"
-cp "$TMP/good.json" "$G/state.json"
+grep -q '{broken' "$R/state.json" || fail "corrupt state was overwritten"
+cp "$TMP/good.json" "$R/state.json"
+
+# a group from before the split keeps its state: runtime files move out once
+OLD="$TMP/proj/data/groups/old"
+mkdir -p "$OLD/messages"
+node -e 'const fs=require("fs");const s=JSON.parse(fs.readFileSync(process.argv[1]));s.group.path=process.argv[2];fs.writeFileSync(process.argv[2]+"/state.json",JSON.stringify(s))' "$R/state.json" "$OLD"
+echo '{"id":"mold","to":"w1","status":"pending","body":"x","artifact":"","type":"note"}' > "$OLD/messages/mold.json"
+"$CLI" status --group "$OLD" | field tasks | grep -q '"id":"B"' || fail "migrated group should keep its tasks"
+[ -e "$OLD/state.json" ] && fail "old state.json should have moved out of the Project Path"
+ROLD=$("$CLI" status --group "$OLD" | field runtime)
+[ -f "$ROLD/messages/mold.json" ] || fail "old messages should have moved"
 
 echo "ok"

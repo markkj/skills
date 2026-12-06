@@ -3,6 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { CliError, withLock, writeJson, readJson, now } = require("./store");
+const paths = require("./paths");
 
 const SCHEMA = 1;
 const KEEP_KEYS = 500;
@@ -24,10 +25,11 @@ const SESSION_STATES = ["idle", "busy", "unavailable", "starting", "retired"];
 const ROLES = ["manager", "worker", "setup"];
 
 function stateFile(group) {
-  return path.join(group, "state.json");
+  return path.join(paths.runtime(group), "state.json");
 }
 
 function load(group) {
+  paths.migrate(group);
   const state = readJson(stateFile(group));
   if (!state) throw new CliError("no_group", `no group at ${group}; run init first`);
   if (state.schema !== SCHEMA) throw new CliError("bad_schema", `state schema ${state.schema} is not ${SCHEMA}`);
@@ -50,7 +52,7 @@ function real(p) {
 // Every mutation runs under the group lock: read, check, change, write.
 // A repeated idempotency key returns the first result and changes nothing.
 function mutate(group, actor, key, fn, after) {
-  return withLock(group, () => {
+  return withLock(paths.runtime(group), () => {
     const state = load(group);
     if (key && state.keys && state.keys[key]) {
       return { ...state.keys[key].result, changed: false, repeated: true };
@@ -74,7 +76,7 @@ function mutate(group, actor, key, fn, after) {
 }
 
 function read(group) {
-  return withLock(group, () => load(group));
+  return withLock(paths.runtime(group), () => load(group));
 }
 
 function memberOf(state, id) {
@@ -127,7 +129,8 @@ function touch(task, actor) {
 
 function init(group, { project, managerId = "manager", cwd, actor }) {
   fs.mkdirSync(group, { recursive: true });
-  return withLock(group, () => {
+  return withLock(paths.runtime(group), () => {
+    paths.migrate(group);
     const existing = readJson(stateFile(group));
     if (existing) return { changed: false, revision: existing.revision, group };
     const state = {
@@ -143,7 +146,8 @@ function init(group, { project, managerId = "manager", cwd, actor }) {
       updated: now(),
       updated_by: actor || "",
     };
-    for (const d of ["workers", "messages", "artifacts", "checkpoint"]) fs.mkdirSync(path.join(group, d), { recursive: true });
+    for (const d of ["workers", "artifacts"]) fs.mkdirSync(path.join(group, d), { recursive: true });
+    for (const d of ["messages", "checkpoint"]) fs.mkdirSync(path.join(paths.runtime(group), d), { recursive: true });
     writeJson(stateFile(group), state);
     return { changed: true, revision: 1, group };
   });
@@ -341,7 +345,7 @@ function close(group, actor, args, after) {
     const task = taskOf(state, args.task);
     if (task.closed) return { changed: false, task };
     if (task.state !== "Completed") throw new CliError("not_completed", `close needs Completed; ${task.id} is ${task.state}`);
-    const archive = path.join(group, "archive", "tasks", `${task.id}.json`);
+    const archive = path.join(paths.runtime(group), "archive", "tasks", `${task.id}.json`);
     writeJson(archive, { ...task, closed_at: now(), closed_by: actor });
     const slim = {
       id: task.id,

@@ -5,6 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const { CliError, withLock, writeJson, readJson, now } = require("./store");
 const state = require("./state");
+const paths = require("./paths");
 const tmux = require("./tmux");
 
 const BIN = path.resolve(__dirname, "..", "agent-tmux");
@@ -17,12 +18,49 @@ const MAX_BODY = 2000;
 const STATUSES = ["pending", "sending", "input-sent", "acknowledged"];
 
 function dir(group) {
-  return path.join(group, "messages");
+  return path.join(paths.runtime(group), "messages");
 }
 
 function file(group, id) {
   if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new CliError("bad_message_id", `bad message id ${id}`);
   return path.join(dir(group), `${id}.json`);
+}
+
+// A handled message leaves the live folder at once, so inbox, delivery,
+// recovery and checkpoints only read what still waits. The archive keeps it
+// for a while so a retried send with the same key is still seen as a repeat.
+const ARCHIVE_DAYS = Number(process.env.AGENT_TMUX_ARCHIVE_DAYS || 7);
+
+function archiveDir(group) {
+  return path.join(dir(group), "archive");
+}
+
+function archiveFile(group, id) {
+  file(group, id);
+  return path.join(archiveDir(group), `${id}.json`);
+}
+
+function pruneArchive(group) {
+  const cutoff = Date.now() - ARCHIVE_DAYS * 24 * 3600 * 1000;
+  let names = [];
+  try {
+    names = fs.readdirSync(archiveDir(group));
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of names) {
+    const f = path.join(archiveDir(group), name);
+    try {
+      if (fs.statSync(f).mtimeMs < cutoff) {
+        fs.rmSync(f, { force: true });
+        removed++;
+      }
+    } catch {
+      // Gone already; nothing to prune.
+    }
+  }
+  return removed;
 }
 
 function all(group) {
@@ -45,7 +83,7 @@ function all(group) {
 }
 
 function withMessages(group, fn) {
-  return withLock(group, fn, { name: ".msglock" });
+  return withLock(paths.runtime(group), fn, { name: ".msglock" });
 }
 
 function change(group, id, fn) {
@@ -80,7 +118,7 @@ function create(group, actor, s, to, args, broadcastId) {
   const id = newId(args.key, to);
   return withMessages(group, () => {
     const f = file(group, id);
-    const existing = readJson(f, "corrupt_message");
+    const existing = readJson(f, "corrupt_message") || readJson(archiveFile(group, id), "corrupt_message");
     if (existing) return { changed: false, message: existing };
     const m = {
       id,
@@ -143,18 +181,20 @@ function broadcast(group, actor, args) {
 
 function ack(group, actor, args) {
   const id = args["message-id"];
-  const m0 = readJson(file(group, id), "corrupt_message");
-  if (!m0) throw new CliError("unknown_message", `no message ${id}`);
-  if (actor !== m0.to && actor !== "human" && actor !== "system") throw new CliError("not_recipient", `${actor} is not the recipient of ${id}`);
-  let changed = false;
-  const m = change(group, id, (msg) => {
-    if (msg.status === "acknowledged") return false;
-    msg.status = "acknowledged";
-    msg.acked_at = now();
-    changed = true;
-    return true;
+  return withMessages(group, () => {
+    const live = file(group, id);
+    const archived = archiveFile(group, id);
+    const m = readJson(live, "corrupt_message") || readJson(archived, "corrupt_message");
+    if (!m) throw new CliError("unknown_message", `no message ${id}`);
+    if (actor !== m.to && actor !== "human" && actor !== "system") throw new CliError("not_recipient", `${actor} is not the recipient of ${id}`);
+    if (!fs.existsSync(live)) return { changed: false, message: compact(m) };
+    m.status = "acknowledged";
+    m.acked_at = now();
+    writeJson(archived, m);
+    fs.rmSync(live, { force: true });
+    const pruned = pruneArchive(group);
+    return { changed: true, message: compact(m), pruned };
   });
-  return { changed, message: compact(m) };
 }
 
 function compact(m) {
@@ -210,7 +250,7 @@ function pointerText(group, id, msgs) {
 
 function deliverFor(group, id) {
   try {
-    return withLock(group, () => deliverLocked(group, id), { name: `.deliver-${id}`, timeoutMs: 3000 });
+    return withLock(paths.runtime(group), () => deliverLocked(group, id), { name: `.deliver-${id}`, timeoutMs: 3000 });
   } catch (err) {
     if (err instanceof CliError && err.code === "locked") return { to: id, delivered: 0, reason: "delivery_in_progress" };
     throw err;

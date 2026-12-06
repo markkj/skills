@@ -9,6 +9,7 @@ const state = require("./state");
 const checkpoint = require("./checkpoint");
 const tmux = require("./tmux");
 const messages = require("./messages");
+const paths = require("./paths");
 
 const BIN = messages.BIN;
 const PLUGIN_SETTINGS = '{"enabledPlugins":{"markkj-skills@markkj-skills":true}}';
@@ -38,7 +39,10 @@ function transcriptExists(sessionId) {
   return dirs.some((d) => fs.existsSync(path.join(projectsDir(), d, `${sessionId}.jsonl`)));
 }
 
-function firstPrompt(group, member, resumed) {
+function firstPrompt(group, member, resumed, moved) {
+  if (moved) {
+    return `agent-tmux: this conversation has moved into the Manager window of group ${group}. Keep using the manager-tmux skill here. Run ${BIN} status --group ${group} --compact and ${BIN} inbox --group ${group} --for ${member.id} --pending --compact, then carry on.`;
+  }
   if (resumed) {
     return `agent-tmux: this session was resumed after its tmux window was lost. Do not redo side effects. Run ${BIN} status --group ${group} --compact and ${BIN} inbox --group ${group} --for ${member.id} --pending --compact, then continue from your last handoff or report what is uncertain.`;
   }
@@ -46,12 +50,12 @@ function firstPrompt(group, member, resumed) {
   return `Use the worker-tmux skill. Group: ${group}. Worker: ${member.id}. Brief: ${path.join(group, "workers", `${member.id}-brief.md`)}`;
 }
 
-function launchCommand(group, member, sessionId, resumed) {
+function launchCommand(group, member, sessionId, resumed, moved) {
   const claude = process.env.AGENT_TMUX_CLAUDE || "claude";
   const idFlag = resumed ? `--resume ${q(sessionId)}` : `--session-id ${q(sessionId)}`;
   const name = `${path.basename(group)}-${member.id}`;
   const settings = process.env.AGENT_TMUX_SETTINGS || PLUGIN_SETTINGS;
-  return `${claude} ${idFlag} -n ${q(name)} --settings ${q(settings)} ${q(firstPrompt(group, member, resumed))}`;
+  return `${claude} ${idFlag} -n ${q(name)} --settings ${q(settings)} ${q(firstPrompt(group, member, resumed, moved))}`;
 }
 
 function windowEnv(group, member) {
@@ -92,6 +96,39 @@ function planMember(s, member) {
   return { id: member.id, action: "new", session_id: crypto.randomUUID(), session, window };
 }
 
+// The Claude Code process that ran this CLI through its Bash tool, found by
+// walking up the parent processes.
+function findClaudePid() {
+  // Tests run inside a Claude session themselves, so they turn the lookup off.
+  if (process.env.AGENT_TMUX_PID_LOOKUP === "off") return 0;
+  const { spawnSync } = require("child_process");
+  let pid = process.ppid;
+  for (let i = 0; i < 20 && pid > 1; i++) {
+    const r = spawnSync("ps", ["-o", "ppid=,comm=", "-p", String(pid)], { encoding: "utf8" });
+    const m = (r.stdout || "").trim().match(/^(\d+)\s+(.+)$/);
+    if (!m) return 0;
+    if (path.basename(m[2]).toLowerCase() === "claude") return pid;
+    pid = Number(m[1]);
+  }
+  return 0;
+}
+
+// Moving a running conversation: two Claude processes must never write one
+// transcript, so the new window waits for the original to exit, then resumes.
+function planAdopt(group, s, sessionId, waitPid) {
+  const mgr = s.members[s.manager];
+  const current = planMember(s, mgr);
+  if (current.action === "reuse") {
+    if (mgr.launch_id === sessionId) return current;
+    throw new CliError("manager_exists", `group already has a live Manager window (${current.session}:${current.window}); switch to it instead`);
+  }
+  if (!transcriptExists(sessionId)) throw new CliError("adopt_no_history", `no transcript for session ${sessionId}, so there is no conversation to move`);
+  const pid = Number(waitPid) || findClaudePid();
+  if (!pid) throw new CliError("no_claude_process", "cannot find the Claude Code process to wait for; pass --wait-pid, or /exit first and run start without --adopt-session");
+  if (!mgr.cwd || !fs.existsSync(mgr.cwd)) throw new CliError("missing_cwd", `manager folder ${mgr.cwd || "(none)"} does not exist`);
+  return { id: mgr.id, action: "adopt", session_id: sessionId, wait_pid: pid, session: current.session, window: current.window };
+}
+
 function survives(pane) {
   const ms = Number(process.env.AGENT_TMUX_LAUNCH_CHECK_MS || 1500);
   for (let waited = 0; waited < ms; waited += 100) {
@@ -108,14 +145,16 @@ function execMember(group, s, step) {
     return { ...step };
   }
   if (step.action === "unavailable") return { ...step };
-  const resumed = step.action === "resume";
+  const resumed = step.action === "resume" || step.action === "adopt";
   // Saved before tmux runs, so a crash between the two cannot lose the id.
   state.memberSet(group, "system", { id: step.id, "session-id": step.session_id, "launch-id": step.session_id, "session-state": "starting", window: step.window, "tmux-session": step.session });
   const opened = tmux.openWindow({
     session: step.session,
     window: step.window,
     cwd: member.cwd,
-    command: launchCommand(group, member, step.session_id, resumed),
+    command: step.action === "adopt"
+      ? `echo ${q(`agent-tmux: this window takes over Claude session ${step.session_id}. Type /exit in the original session to move it here.`)}; while kill -0 ${step.wait_pid} 2>/dev/null; do sleep 1; done; ${launchCommand(group, member, step.session_id, true, true)} || ${q(BIN)} member set --group ${q(group)} --id ${q(member.id)} --session-state unavailable --as system >/dev/null`
+      : launchCommand(group, member, step.session_id, resumed),
     env: windowEnv(group, member),
   });
   if (!opened.ok) {
@@ -160,14 +199,16 @@ function checkFiles(s) {
 // Restores state.json from the last copy that parsed. The broken file is
 // kept beside it so nothing is lost.
 function restoreState(group, dryRun) {
-  const f = path.join(group, "state.json");
+  const rt = paths.runtime(group);
+  paths.migrate(group);
+  const f = path.join(rt, "state.json");
   try {
     const s = readJson(f);
     if (s) return { restored: false };
   } catch (err) {
     if (!(err instanceof CliError)) throw err;
   }
-  const good = path.join(group, "checkpoint", "state.last-good.json");
+  const good = path.join(rt, "checkpoint", "state.last-good.json");
   let copy = null;
   try {
     copy = readJson(good);
@@ -176,7 +217,7 @@ function restoreState(group, dryRun) {
   }
   if (!copy) throw new CliError("no_good_state", "state.json is unreadable and there is no last good copy");
   if (dryRun) return { restored: false, would_restore: true, revision: copy.revision };
-  if (fs.existsSync(f)) fs.renameSync(f, path.join(group, `state.corrupt-${Date.now()}.json`));
+  if (fs.existsSync(f)) fs.renameSync(f, path.join(rt, `state.corrupt-${Date.now()}.json`));
   writeJson(f, copy);
   return { restored: true, revision: copy.revision };
 }
@@ -218,14 +259,15 @@ function reconcile(group, s, steps, dryRun) {
 function recover(group, actor, args) {
   const dryRun = Boolean(args["dry-run"]);
   if (!tmux.available()) throw new CliError("no_tmux", "tmux is not installed");
-  return withLock(group, () => {
+  return withLock(paths.runtime(group), () => {
     const restore = restoreState(group, dryRun);
-    const s = dryRun && restore.would_restore ? readJson(path.join(group, "checkpoint", "state.last-good.json")) : state.read(group);
+    const s = dryRun && restore.would_restore ? readJson(path.join(paths.runtime(group), "checkpoint", "state.last-good.json")) : state.read(group);
     if (!dryRun) state.requireManager(s, actor || "human");
     const { manifest } = checkpoint.load(group);
     const members = Object.values(s.members).filter((m) => wanted(s, m));
     members.sort((a, b) => (a.role === "manager" ? -1 : b.role === "manager" ? 1 : 0));
-    const steps = members.map((m) => planMember(s, m));
+    const adoptStep = args["adopt-session"] && !dryRun ? planAdopt(group, s, String(args["adopt-session"]), args["wait-pid"]) : null;
+    const steps = members.map((m) => (adoptStep && m.id === s.manager ? adoptStep : planMember(s, m)));
     const done = dryRun || args["no-open"] ? steps : steps.map((step) => execMember(group, s, step));
     const rec = reconcile(group, s, done, dryRun);
     const after = dryRun ? s : state.read(group);
@@ -239,6 +281,7 @@ function recover(group, actor, args) {
       dry_run: dryRun,
       state_restored: Boolean(restore.restored || restore.would_restore),
       previous_shutdown: manifest ? (manifest.clean_shutdown ? "clean" : "unclean") : "no_checkpoint",
+      adopted: done.filter((x) => x.action === "adopt").map((x) => x.id).join(","),
       reused: done.filter((x) => x.action === "reuse").map((x) => x.id),
       resumed: done.filter((x) => x.action === "resume").map((x) => x.id),
       created: done.filter((x) => x.action === "new").map((x) => ({ id: x.id, note: x.note || "" })),
@@ -259,7 +302,7 @@ function start(group, actor, args) {
 // Opens one member, for dispatch. Reuses a live window and never opens a
 // second session for the same member.
 function open(group, actor, args) {
-  return withLock(group, () => {
+  return withLock(paths.runtime(group), () => {
     const s = state.read(group);
     state.requireManager(s, actor || "human");
     const member = s.members[args.id];
