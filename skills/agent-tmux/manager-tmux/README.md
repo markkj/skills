@@ -131,7 +131,7 @@ Each message is saved before anything is delivered. Delivery follows these rules
 | Command | Does |
 |---------|------|
 | `start` | Opens or recovers the group: the Manager, plus each Worker that has a session and a live task |
-| `start --adopt-session <id>` | Moves the current conversation into the Manager window. The window waits for the original Claude process to exit, then runs `claude --resume <id>` |
+| `start --adopt-session <id>` | Moves the current conversation into the Manager window. The window waits for the original Claude process to exit, then runs `claude --resume <id>` with the plugin on (the same `--settings` as `claude-kj`) |
 | `open --id <member>` | Opens one member's window, or reuses it if it is already live |
 | `recover --dry-run` | Shows what `start` would do, and changes nothing |
 

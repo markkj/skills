@@ -61,7 +61,7 @@ AT="${CLAUDE_PLUGIN_ROOT}/scripts/agent-tmux"
 `$AT start` is also the recovery command, after a crash or a reboot. It is safe to run any number of times. It:
 
 1. Takes the group's recovery lock and checks the saved state in the local runtime folder. A broken `state.json` is restored from `checkpoint/state.last-good.json`, and the broken copy is kept as `state.corrupt-*.json`.
-2. Reuses a live window only when its start command carries the member's saved session id. It reopens a lost window with `claude --resume <id>` when a transcript exists. If no turn ever ran, it starts fresh with the same id. A wrong working folder makes the member `unavailable`, with the reason.
+2. Reuses a live window only when its start command carries the member's saved session id. It reopens a lost window with `claude --resume <id>` when a transcript exists. Every window it opens turns the markkj plugin on with `--settings`, so it never needs the `claude-kj` alias. If no turn ever ran, it starts fresh with the same id. A wrong working folder makes the member `unavailable`, with the reason.
 3. Moves a `Running` task whose window was lost to `RecoveryPending`. Messages that were half sent go under `uncertain_messages`, and they are never typed again on their own.
 4. Delivers whatever was queued for the windows that are back.
 
