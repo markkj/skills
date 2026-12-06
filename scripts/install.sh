@@ -59,7 +59,7 @@ for marker in "$SKILLS_DIR"/*/.markkj-skills-installed; do
   [ -f "$marker" ] || continue
   copy=$(dirname "$marker")
   name=$(basename "$copy")
-  if [ -f "$REPO/skills/$name/SKILL.md" ]; then
+  if [ -f "$REPO/skills/$name/SKILL.md" ] || [ -f "$REPO/skills/agent-tmux/$name/SKILL.md" ]; then
     rm -rf "$copy"
     echo "removed old copy $copy"
   else

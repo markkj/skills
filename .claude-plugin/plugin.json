@@ -1,7 +1,7 @@
 {
   "name": "markkj-skills",
   "displayName": "MarkKJ Skills",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Artifact-driven work workflow: capture, spec, design, plan, verify, and review.",
   "author": {
     "name": "markkj",
@@ -11,6 +11,9 @@
   "repository": "https://github.com/markkj/skills",
   "license": "MIT",
   "icon": "./.claude-plugin/icon.png",
+  "skills": [
+    "./skills/agent-tmux/"
+  ],
   "keywords": [
     "workflow",
     "skills",
