@@ -26,7 +26,17 @@ Before you write a pull request (PR) or merge request (MR) description, find tha
 
 Look in `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/`, `docs/pull_request_template.md`, the repo root, and on GitLab `.gitlab/merge_request_templates/`. If there are several templates, pick the one that fits the change, or ask.
 
-No template → write a short summary and how you tested it.
+No template → use these four sections, in this order:
+
+```markdown
+# Background
+
+# What we fix
+
+# How we test
+
+# Impact
+```
 
 ---
 
