@@ -20,6 +20,26 @@ A proof of concept (POC) skips it too. A POC is a quick script or spike that tes
 
 ---
 
+## Always: Follow the repo's PR template
+
+Before you write a pull request (PR) or merge request (MR) description, find that repo's template and follow it. Keep its headings, order, and checkboxes, and fill every section.
+
+Look in `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/`, `docs/pull_request_template.md`, the repo root, and on GitLab `.gitlab/merge_request_templates/`. If there are several templates, pick the one that fits the change, or ask.
+
+No template → use these four sections, in this order:
+
+```markdown
+# Background
+
+# What we fix
+
+# How we test
+
+# Impact
+```
+
+---
+
 ## Always: Humanizer
 
 Whenever you write sentences a person will read, load [`humanizer`](skills/humanizer/SKILL.md) and follow it. Do this even when the task never named a skill. A markdown file is one place. Chat, a commit, a pull request, a review, UI copy, and a code comment count too.
