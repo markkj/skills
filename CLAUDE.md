@@ -42,6 +42,28 @@ No template → use these four sections, in this order:
 
 ---
 
+## Always: Follow the ticket template
+
+Before you write or update a ticket (Jira, GitHub issue, GitLab issue, Linear, or another tracker), check whether the project or team has its own ticket template. If it does, follow it. Keep its headings and order, and fill every section.
+
+An update rewrites the ticket in the same template. Do not just append a line or drop a section.
+
+No template → use these three sections, in this order:
+
+```markdown
+# Background
+
+# Acceptance Criteria
+
+# References
+```
+
+- **Background:** why the work is needed and what is true today.
+- **Acceptance Criteria:** a bullet list (`- `) of what must be true when the work is done. Each item should be something a person can check.
+- **References:** links to specs, designs, related tickets, PRs, logs, or threads. Write "None" if there are none.
+
+---
+
 ## Always: Humanizer
 
 Whenever you write sentences a person will read, load [`humanizer`](skills/humanizer/SKILL.md) and follow it. Do this even when the task never named a skill. A markdown file is one place. Chat, a commit, a pull request, a review, UI copy, and a code comment count too.
