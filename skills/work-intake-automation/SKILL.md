@@ -265,6 +265,7 @@ Rules:
 
 - **Claude Code with this plugin:** the Stop hook adds and updates your row after each turn. You only write **Note**.
 - Every other host writes its own row each time it changes the task file.
+- A subagent or sub-agent never adds a row; only the main session does. Its work belongs to the main session's row.
 - Find your row by session id. Add a row if there is none. Change only your own row; never edit or delete another session's row.
 - Keep **First**. Update **Last**, **Stage**, **Model**, and **Note**.
 - No id found → write `unknown` for Session and `—` for Resume. Never guess an id.
