@@ -211,8 +211,8 @@ owner: <person or agent>
 
 ## AI Sessions
 
-| Agent | Session | Resume | Model | First | Last | Stage | Note |
-|---|---|---|---|---|---|---|---|
+| Agent | Session | Resume | Model | First | Last | Note |
+|---|---|---|---|---|---|---|
 
 ## Execution Log
 
@@ -250,7 +250,6 @@ The task file keeps one row per AI session that worked on the task, in the `## A
 | Model | The model id, e.g. `claude-opus-5-5` |
 | First | Date this session first touched the task (`YYYY-MM-DD`) |
 | Last | Date of its latest work on the task |
-| Stage | The skill or stage, e.g. `plan`, `design`, `coding-plan` |
 | Note | One short line on what this session did, e.g. `wrote plan-x.md` |
 
 How to find your session id:
@@ -267,7 +266,7 @@ Rules:
 - Every other host writes its own row each time it changes the task file.
 - A subagent or sub-agent never adds a row; only the main session does. Its work belongs to the main session's row.
 - Find your row by session id. Add a row if there is none. Change only your own row; never edit or delete another session's row.
-- Keep **First**. Update **Last**, **Stage**, **Model**, and **Note**.
+- Keep **First**. Update **Last**, **Model**, and **Note**.
 - No id found → write `unknown` for Session and `—` for Resume. Never guess an id.
 - Inside a cell, write `|` as `\|`.
 
@@ -276,10 +275,10 @@ Example:
 ```markdown
 ## AI Sessions
 
-| Agent | Session | Resume | Model | First | Last | Stage | Note |
-|---|---|---|---|---|---|---|---|
-| Claude Code | `3f2a9c1e-…` | `claude-kj --resume 3f2a9c1e-…` | claude-opus-5-5 | 2026-12-20 | 2026-12-21 | plan | wrote plan-add-export-button.md |
-| Codex | `019b4e2a-…` | `codex resume 019b4e2a-…` | gpt-5 | 2026-12-22 | 2026-12-22 | coding-plan | built slice 1 in the worktree |
+| Agent | Session | Resume | Model | First | Last | Note |
+|---|---|---|---|---|---|---|
+| Claude Code | `3f2a9c1e-…` | `claude-kj --resume 3f2a9c1e-…` | claude-opus-5-5 | 2026-12-20 | 2026-12-21 | wrote plan-add-export-button.md |
+| Codex | `019b4e2a-…` | `codex resume 019b4e2a-…` | gpt-5 | 2026-12-22 | 2026-12-22 | built slice 1 in the worktree |
 ```
 
 ## Future Artifact Paths

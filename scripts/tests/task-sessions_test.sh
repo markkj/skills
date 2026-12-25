@@ -39,11 +39,11 @@ rows() {
 printf '# WORK-1: One\n\n## Goal\n\nShip it.\n' > "$TASK"
 stop s1
 grep -q '^## AI Sessions$' "$TASK" || fail "no AI Sessions heading: $(cat "$TASK")"
-grep -q '^| Agent | Session | Resume | Model | First | Last | Stage | Note |$' "$TASK" || fail "no table header"
+grep -q '^| Agent | Session | Resume | Model | First | Last | Note |$' "$TASK" || fail "no table header"
 row=$(grep '^| Claude Code | `s1`' "$TASK")
 printf '%s' "$row" | grep -q '`claude-kj --resume s1`' || fail "no resume command: $row"
 printf '%s' "$row" | grep -q 'claude-opus-5-5' || fail "no model: $row"
-printf '%s' "$row" | grep -q '| plan |' || fail "no stage: $row"
+grep -q 'plan' "$TASK" && fail "stage written: $row"
 grep -q '^Ship it.$' "$TASK" || fail "existing body lost"
 
 # The same session again: still one row.
@@ -57,10 +57,10 @@ cat > "$TASK" <<'MD'
 
 ## AI Sessions
 
-| Agent | Session | Resume | Model | First | Last | Stage | Note |
-|---|---|---|---|---|---|---|---|
-| Codex | `019b-aaaa` | `codex resume 019b-aaaa` | gpt-5 | 2026-12-01 | 2026-12-02 | design | wrote design-one.md |
-| Claude Code | `s1` | `claude-kj --resume s1` | old-model | 2026-11-30 | 2026-11-30 | design | a \| b note |
+| Agent | Session | Resume | Model | First | Last | Note |
+|---|---|---|---|---|---|---|
+| Codex | `019b-aaaa` | `codex resume 019b-aaaa` | gpt-5 | 2026-12-01 | 2026-12-02 | wrote design-one.md |
+| Claude Code | `s1` | `claude-kj --resume s1` | old-model | 2026-11-30 | 2026-11-30 | a \| b note |
 
 ## Execution Log
 
@@ -72,8 +72,7 @@ row=$(grep '^| Claude Code | `s1`' "$TASK")
 printf '%s' "$row" | grep -q '| 2026-11-30 |' || fail "First date changed: $row"
 printf '%s' "$row" | grep -q 'a \\| b note |$' || fail "Note lost: $row"
 printf '%s' "$row" | grep -q 'claude-opus-5-5' || fail "model not updated: $row"
-printf '%s' "$row" | grep -q '| plan |' || fail "stage not updated: $row"
-grep -q '^| Codex | `019b-aaaa` | `codex resume 019b-aaaa` | gpt-5 | 2026-12-01 | 2026-12-02 | design | wrote design-one.md |$' "$TASK" || fail "Codex row changed"
+grep -q '^| Codex | `019b-aaaa` | `codex resume 019b-aaaa` | gpt-5 | 2026-12-01 | 2026-12-02 | wrote design-one.md |$' "$TASK" || fail "Codex row changed"
 [ "$(rows s2)" = "1" ] || fail "new session row missing"
 table_end=$(grep -n '^| Claude Code | `s2`' "$TASK" | cut -d: -f1)
 log_at=$(grep -n '^## Execution Log$' "$TASK" | cut -d: -f1)

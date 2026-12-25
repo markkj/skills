@@ -416,8 +416,8 @@ ${sections.join("\n")}
 }
 
 const SESSIONS_HEADING = "## AI Sessions";
-const SESSIONS_HEADER = "| Agent | Session | Resume | Model | First | Last | Stage | Note |";
-const SESSIONS_RULE = "|---|---|---|---|---|---|---|---|";
+const SESSIONS_HEADER = "| Agent | Session | Resume | Model | First | Last | Note |";
+const SESSIONS_RULE = "|---|---|---|---|---|---|---|";
 
 function localDate() {
   const now = new Date();
@@ -436,12 +436,11 @@ function rowOf(cells) {
 
 // Other agents and the AI itself write rows here too, so only this session's
 // row changes, and its Note and First cells are kept.
-function upsertSession(file, { session, model, stage, date }) {
+function upsertSession(file, { session, model, date }) {
   if (!/^[A-Za-z0-9_-]+$/.test(session)) return;
   const text = fs.readFileSync(file, "utf8");
   const lines = text.split("\n");
-  const step = stage && stage !== "other" ? stage : "";
-  const fresh = ["Claude Code", `\`${session}\``, `\`claude-kj --resume ${session}\``, model || "—", date, date, step || "—", ""];
+  const fresh = ["Claude Code", `\`${session}\``, `\`claude-kj --resume ${session}\``, model || "—", date, date, ""];
   const heading = lines.findIndex((line) => line.trim() === SESSIONS_HEADING);
   if (heading === -1) {
     const body = text.endsWith("\n") ? text : `${text}\n`;
@@ -466,7 +465,6 @@ function upsertSession(file, { session, model, stage, date }) {
       while (cells.length < fresh.length) cells.push("");
       if (model) cells[3] = model;
       cells[5] = date;
-      if (step) cells[6] = step;
       lines[start + at] = rowOf(cells);
     }
   }
@@ -554,7 +552,7 @@ async function main() {
   writeReport(report, existing);
   if (!agentRows && task.task_path) {
     try {
-      upsertSession(task.task_path, { session, model, stage: action, date: localDate() });
+      upsertSession(task.task_path, { session, model, date: localDate() });
     } catch {
       // A task file that cannot be written must not fail the turn.
     }
