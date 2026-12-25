@@ -257,7 +257,7 @@ How to find your session id:
 
 | Host | Session id | Resume |
 |---|---|---|
-| Claude Code | `${CLAUDE_SESSION_ID}` (this skill shows the real id when loaded) | `claude --resume <id>` |
+| Claude Code | `${CLAUDE_SESSION_ID}` (this skill shows the real id when loaded) | `claude-kj --resume <id>` (opens it with this plugin on) |
 | Codex | `$CODEX_THREAD_ID` in a shell call; if empty, `$CODEX_SESSION_ID` | `codex resume <id>`; for a `codex exec` run, `codex exec resume <id>` |
 | Other | The id the host shows you | The host's resume command, or `—` |
 
@@ -277,7 +277,7 @@ Example:
 
 | Agent | Session | Resume | Model | First | Last | Stage | Note |
 |---|---|---|---|---|---|---|---|
-| Claude Code | `3f2a9c1e-…` | `claude --resume 3f2a9c1e-…` | claude-opus-5-5 | 2026-12-20 | 2026-12-21 | plan | wrote plan-add-export-button.md |
+| Claude Code | `3f2a9c1e-…` | `claude-kj --resume 3f2a9c1e-…` | claude-opus-5-5 | 2026-12-20 | 2026-12-21 | plan | wrote plan-add-export-button.md |
 | Codex | `019b4e2a-…` | `codex resume 019b4e2a-…` | gpt-5 | 2026-12-22 | 2026-12-22 | coding-plan | built slice 1 in the worktree |
 ```
 

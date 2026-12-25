@@ -41,7 +41,7 @@ stop s1
 grep -q '^## AI Sessions$' "$TASK" || fail "no AI Sessions heading: $(cat "$TASK")"
 grep -q '^| Agent | Session | Resume | Model | First | Last | Stage | Note |$' "$TASK" || fail "no table header"
 row=$(grep '^| Claude Code | `s1`' "$TASK")
-printf '%s' "$row" | grep -q '`claude --resume s1`' || fail "no resume command: $row"
+printf '%s' "$row" | grep -q '`claude-kj --resume s1`' || fail "no resume command: $row"
 printf '%s' "$row" | grep -q 'claude-opus-5-5' || fail "no model: $row"
 printf '%s' "$row" | grep -q '| plan |' || fail "no stage: $row"
 grep -q '^Ship it.$' "$TASK" || fail "existing body lost"
@@ -60,7 +60,7 @@ cat > "$TASK" <<'MD'
 | Agent | Session | Resume | Model | First | Last | Stage | Note |
 |---|---|---|---|---|---|---|---|
 | Codex | `019b-aaaa` | `codex resume 019b-aaaa` | gpt-5 | 2026-12-01 | 2026-12-02 | design | wrote design-one.md |
-| Claude Code | `s1` | `claude --resume s1` | old-model | 2026-11-30 | 2026-11-30 | design | a \| b note |
+| Claude Code | `s1` | `claude-kj --resume s1` | old-model | 2026-11-30 | 2026-11-30 | design | a \| b note |
 
 ## Execution Log
 

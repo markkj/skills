@@ -441,7 +441,7 @@ function upsertSession(file, { session, model, stage, date }) {
   const text = fs.readFileSync(file, "utf8");
   const lines = text.split("\n");
   const step = stage && stage !== "other" ? stage : "";
-  const fresh = ["Claude Code", `\`${session}\``, `\`claude --resume ${session}\``, model || "—", date, date, step || "—", ""];
+  const fresh = ["Claude Code", `\`${session}\``, `\`claude-kj --resume ${session}\``, model || "—", date, date, step || "—", ""];
   const heading = lines.findIndex((line) => line.trim() === SESSIONS_HEADING);
   if (heading === -1) {
     const body = text.endsWith("\n") ? text : `${text}\n`;
