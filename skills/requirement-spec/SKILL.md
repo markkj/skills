@@ -15,6 +15,8 @@ A requirement spec defines **what should be true**, not how to implement it.
 
 **Prose:** Sentences in the markdown follow [`humanizer`](../humanizer/SKILL.md). Keep this skill's headings, YAML, links, and checkboxes.
 
+**AI Sessions:** When you write the task file, add or update this session's row under `## AI Sessions`. See [`work-intake-automation`](../work-intake-automation/SKILL.md#ai-sessions).
+
 ## Same folder as the task
 
 Write **only** into the folder that already has `task-*.md`:

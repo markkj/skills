@@ -10,6 +10,8 @@ Load this skill when the user names `plan`, asks to plan from a saved task recor
 
 **Prose:** Sentences in the markdown follow [`humanizer`](../humanizer/SKILL.md). Keep this skill's headings, YAML, links, and checkboxes.
 
+**AI Sessions:** When you write the task file, add or update this session's row under `## AI Sessions`. See [`work-intake-automation`](../work-intake-automation/SKILL.md#ai-sessions).
+
 Use this skill only after a task record exists. Inputs are `{{task-generate-name}}.md` plus the task’s **Active spec** / **Active design** when present. The output is **one new** planning artifact appended to that task (a task may already have other plans). This skill is a planning-entry gate; it does not invent missing requirements or architecture.
 
 ## Same folder as the task

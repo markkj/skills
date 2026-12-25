@@ -209,10 +209,17 @@ owner: <person or agent>
 
 - <Deadline, tech boundary, risk, policy, dependency>
 
+## AI Sessions
+
+| Agent | Session | Resume | Model | First | Last | Stage | Note |
+|---|---|---|---|---|---|---|---|
+
 ## Execution Log
 
 - YYYY-MM-DD HH:MM - Created task folder.
 ```
+
+Every AI session that works on the task adds its row under **AI Sessions**. See [AI Sessions](#ai-sessions).
 
 Intake records the **folder** and that plans will live there. Do not invent a single locked plan filename as the only plan; `plan` appends each new plan to **Plans** and sets **Active plan**.
 
@@ -229,6 +236,49 @@ Example after two plans exist:
 - **Discussion folder:** `Projects/client-app/add-export-button/discussion/`
 - **Reports folder:** `Projects/client-app/add-export-button/reports/`
 - **Docs folder:** `Projects/client-app/add-export-button/docs/`
+```
+
+## AI Sessions
+
+The task file keeps one row per AI session that worked on the task, in the `## AI Sessions` table. Any host can write it: Claude Code, Codex, Cursor, or another. A later reader can see who worked on the task and resume any session.
+
+| Column | What goes in it |
+|---|---|
+| Agent | `Claude Code`, `Codex`, `Cursor`, or the host's name |
+| Session | The session id, in backticks |
+| Resume | The command that reopens this session, in backticks |
+| Model | The model id, e.g. `claude-opus-5-5` |
+| First | Date this session first touched the task (`YYYY-MM-DD`) |
+| Last | Date of its latest work on the task |
+| Stage | The skill or stage, e.g. `plan`, `design`, `coding-plan` |
+| Note | One short line on what this session did, e.g. `wrote plan-x.md` |
+
+How to find your session id:
+
+| Host | Session id | Resume |
+|---|---|---|
+| Claude Code | `${CLAUDE_SESSION_ID}` (this skill shows the real id when loaded) | `claude --resume <id>` |
+| Codex | `$CODEX_THREAD_ID` in a shell call; if empty, `$CODEX_SESSION_ID` | `codex resume <id>`; for a `codex exec` run, `codex exec resume <id>` |
+| Other | The id the host shows you | The host's resume command, or `—` |
+
+Rules:
+
+- **Claude Code with this plugin:** the Stop hook adds and updates your row after each turn. You only write **Note**.
+- Every other host writes its own row each time it changes the task file.
+- Find your row by session id. Add a row if there is none. Change only your own row; never edit or delete another session's row.
+- Keep **First**. Update **Last**, **Stage**, **Model**, and **Note**.
+- No id found → write `unknown` for Session and `—` for Resume. Never guess an id.
+- Inside a cell, write `|` as `\|`.
+
+Example:
+
+```markdown
+## AI Sessions
+
+| Agent | Session | Resume | Model | First | Last | Stage | Note |
+|---|---|---|---|---|---|---|---|
+| Claude Code | `3f2a9c1e-…` | `claude --resume 3f2a9c1e-…` | claude-opus-5-5 | 2026-12-20 | 2026-12-21 | plan | wrote plan-add-export-button.md |
+| Codex | `019b4e2a-…` | `codex resume 019b4e2a-…` | gpt-5 | 2026-12-22 | 2026-12-22 | coding-plan | built slice 1 in the worktree |
 ```
 
 ## Future Artifact Paths
@@ -251,6 +301,7 @@ This skill creates the durable task record and records where later artifacts may
 - Treat `{{task-generate-name}}.md` as the task brief/status ledger and path index.
 - Do not put checkboxes or implementation todos in `{{task-generate-name}}.md`; acceptance criteria there are descriptive criteria, not progress tracking.
 - Do not create spec, design, plan, note, ADR, or product-code artifacts during intake. Intake captures and routes only. A `discussion/questions-intake-*.md` file is allowed when there are blocking questions. Start a later skill only when the user asks or the work needs it.
+- Add or update your row under **AI Sessions** whenever you write the task file. See [AI Sessions](#ai-sessions).
 - Update `{{task-generate-name}}.md` whenever status changes, a blocker appears, task facts change, or completion evidence should be logged.
 - Keep Task docs concise: facts, decisions, status, path pointers, and verification evidence.
 

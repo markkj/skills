@@ -20,6 +20,8 @@ Understand the task and the active spec or design before planning. This skill ad
 
 **Prose:** Sentences in the markdown follow [`humanizer`](../humanizer/SKILL.md). Keep this skill's headings, YAML, links, and checkboxes.
 
+**AI Sessions:** When you write the task file, add or update this session's row under `## AI Sessions`. See [`work-intake-automation`](../work-intake-automation/SKILL.md#ai-sessions).
+
 ## Same folder as the task
 
 Write the plan origin and any questions **only** into the folder that already has `task-*.md`:

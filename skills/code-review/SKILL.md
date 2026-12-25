@@ -14,6 +14,8 @@ Review **the implementation**, using earlier artifacts as the contract.
 
 **Prose:** Sentences in the markdown follow [`humanizer`](../humanizer/SKILL.md). Keep this skill's headings, YAML, links, and checkboxes.
 
+**AI Sessions:** When you write the task file, add or update this session's row under `## AI Sessions`. See [`work-intake-automation`](../work-intake-automation/SKILL.md#ai-sessions).
+
 ## Same folder as the task
 
 Write the report **only** here:
