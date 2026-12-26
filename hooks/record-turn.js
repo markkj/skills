@@ -415,6 +415,69 @@ ${sections.join("\n")}
   fs.renameSync(temp, file);
 }
 
+const SESSIONS_HEADING = "## AI Sessions";
+const SESSIONS_HEADER = "| Agent | Session | Resume | Model | First | Last | Note |";
+const SESSIONS_RULE = "|---|---|---|---|---|---|---|";
+
+function localDate() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+// A note may hold an escaped \| that is not a column break.
+function cellsOf(line) {
+  return line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.trim());
+}
+
+function rowOf(cells) {
+  return `| ${cells.join(" | ")} |`;
+}
+
+// Other agents and the AI itself write rows here too, so only this session's
+// row changes, and its Note and First cells are kept.
+function upsertSession(file, { session, model, date }) {
+  if (!/^[A-Za-z0-9_-]+$/.test(session)) return;
+  const text = fs.readFileSync(file, "utf8");
+  const lines = text.split("\n");
+  const fresh = ["Claude Code", `\`${session}\``, `\`claude-kj --resume ${session}\``, model || "—", date, date, ""];
+  const heading = lines.findIndex((line) => line.trim() === SESSIONS_HEADING);
+  if (heading === -1) {
+    const body = text.endsWith("\n") ? text : `${text}\n`;
+    writeWhole(file, `${body}\n${SESSIONS_HEADING}\n\n${SESSIONS_HEADER}\n${SESSIONS_RULE}\n${rowOf(fresh)}\n`);
+    return;
+  }
+  let start = heading + 1;
+  while (start < lines.length && lines[start].trim() === "") start++;
+  let end = start;
+  while (end < lines.length && lines[end].trim().startsWith("|")) end++;
+  if (end === start) {
+    lines.splice(heading + 1, 0, "", SESSIONS_HEADER, SESSIONS_RULE, rowOf(fresh));
+  } else {
+    const at = lines.slice(start, end).findIndex((line) => {
+      const cells = cellsOf(line);
+      return (cells[1] || "").replace(/`/g, "") === session;
+    });
+    if (at === -1) {
+      lines.splice(end, 0, rowOf(fresh));
+    } else {
+      const cells = cellsOf(lines[start + at]);
+      while (cells.length < fresh.length) cells.push("");
+      if (model) cells[3] = model;
+      cells[5] = date;
+      lines[start + at] = rowOf(cells);
+    }
+  }
+  const next = lines.join("\n");
+  if (next !== text) writeWhole(file, next);
+}
+
+function writeWhole(file, text) {
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, text);
+  fs.renameSync(temp, file);
+}
+
 async function main() {
   if (trackingOff()) return;
   const raw = (await readStdin()).trim();
@@ -487,6 +550,13 @@ async function main() {
     existing.push(row);
   }
   writeReport(report, existing);
+  if (!agentRows && task.task_path) {
+    try {
+      upsertSession(task.task_path, { session, model, date: localDate() });
+    } catch {
+      // A task file that cannot be written must not fail the turn.
+    }
+  }
 }
 
 if (require.main === module) {
@@ -496,4 +566,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { readRows, usageFromRows, actionFromRows, isPrompt, findTask, projectPath, configDir, writeReport };
+module.exports = { upsertSession, readRows, usageFromRows, actionFromRows, isPrompt, findTask, projectPath, configDir, writeReport };
